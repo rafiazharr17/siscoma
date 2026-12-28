@@ -96,12 +96,15 @@
   --tag-standby-text: #1e40af;
   --tag-running-bg: var(--palette-emerald-100);
   --tag-running-text: var(--palette-emerald-800);
+  --tag-paused-bg: #fef3c7;
+  --tag-paused-text: #92400e;
 
   --state-standby: var(--palette-slate-700);
   --state-running: var(--palette-emerald-700);
   --state-loading: var(--palette-amber-600);
   --state-unloading: var(--palette-cyan-700);
   --state-waiting: var(--palette-amber-600);
+  --state-returning: #1e40af;
   --state-manual-stop: var(--palette-crimson-800);
 
   --accent-primary: var(--palette-cobalt-700);
@@ -201,12 +204,15 @@
     --tag-standby-text: var(--palette-cobalt-200);
     --tag-running-bg: var(--palette-emerald-900);
     --tag-running-text: var(--palette-emerald-200);
+    --tag-paused-bg: #451a03;
+    --tag-paused-text: #fde68a;
 
     --state-standby: var(--palette-slate-300);
     --state-running: var(--palette-emerald-400);
     --state-loading: var(--palette-amber-400);
     --state-unloading: var(--palette-cyan-400);
     --state-waiting: var(--palette-amber-400);
+    --state-returning: #93c5fd;
     --state-manual-stop: #fca5a5;
 
     --accent-primary: var(--palette-cobalt-400);
@@ -282,12 +288,15 @@
   --tag-standby-text: var(--palette-cobalt-200);
   --tag-running-bg: var(--palette-emerald-900);
   --tag-running-text: var(--palette-emerald-200);
+  --tag-paused-bg: #451a03;
+  --tag-paused-text: #fde68a;
 
   --state-standby: var(--palette-slate-300);
   --state-running: var(--palette-emerald-400);
   --state-loading: var(--palette-amber-400);
   --state-unloading: var(--palette-cyan-400);
   --state-waiting: var(--palette-amber-400);
+  --state-returning: #93c5fd;
   --state-manual-stop: #fca5a5;
 
   --accent-primary: var(--palette-cobalt-400);
@@ -432,6 +441,11 @@ input:focus-visible {
 .tag[data-state="running"] {
   background: var(--tag-running-bg);
   color: var(--tag-running-text);
+}
+
+.tag[data-state="paused"] {
+  background: var(--tag-paused-bg);
+  color: var(--tag-paused-text);
 }
 
 .theme-toggle {
@@ -670,6 +684,14 @@ input:focus-visible {
   fill: var(--svg-park-fill);
   stroke: var(--svg-park-line);
   stroke-width: 1.8;
+  transition:
+    stroke var(--motion-duration) var(--motion-ease),
+    stroke-width var(--motion-duration) var(--motion-ease);
+}
+
+.park-bay.is-returning .park-stall {
+  stroke: var(--focus-ring);
+  stroke-width: 2.8;
 }
 
 .park-guide {
@@ -686,15 +708,15 @@ input:focus-visible {
 }
 
 .park-accent--1 {
-  fill: var(--agv1);
+  fill: var(--agv-1-color);
 }
 
 .park-accent--2 {
-  fill: var(--agv2);
+  fill: var(--agv-2-color);
 }
 
 .park-accent--3 {
-  fill: var(--agv3);
+  fill: var(--agv-3-color);
 }
 
 .park-label {
@@ -922,6 +944,17 @@ input:focus-visible {
 
 .vehicle.is-unloading .agv-action-text {
   opacity: 1;
+}
+
+.vehicle.is-returning:not(.is-waiting) .agv-action-pill {
+  opacity: 1;
+  fill: var(--svg-park-tab);
+  stroke: #93c5fd;
+}
+
+.vehicle.is-returning:not(.is-waiting) .agv-action-text {
+  opacity: 1;
+  fill: #ffffff;
 }
 
 .vehicle.is-manual-stopped .agv-action-pill {
@@ -1162,6 +1195,14 @@ input:focus-visible {
   color: var(--state-waiting);
 }
 
+.state[data-state="returning"] {
+  color: var(--state-returning);
+}
+
+.state[data-state="paused"] {
+  color: var(--state-loading);
+}
+
 .state[data-state="manual-stop"] {
   color: var(--state-manual-stop);
 }
@@ -1198,6 +1239,10 @@ input:focus-visible {
 
 .agv-toggle-btn[aria-pressed="true"] {
   background: var(--palette-crimson-700);
+}
+
+.agv-toggle-btn[data-mode="returning"] {
+  background: var(--btn-pause-bg);
 }
 
 .agv-btn-icon {
