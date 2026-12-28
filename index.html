@@ -144,15 +144,15 @@
                 <g class="track-network">
                   <path
                     class="lane-edge"
-                    d="M152 90 V458 Q152 492 186 492 H852 Q886 492 886 458 V90 Q886 56 852 56 H186 Q152 56 152 90 Z M886 56 H1100 Q1134 56 1134 90 V304 Q1134 338 1100 338 H886 M152 166 H656 M152 266 H656 M656 56 V492 M104 120 H152 M104 220 H152 M104 320 H152"
+                    d="M152 90 V458 Q152 492 186 492 H852 Q886 492 886 458 V90 Q886 56 852 56 H186 Q152 56 152 90 Z M886 56 H1100 Q1134 56 1134 90 V304 Q1134 338 1100 338 H886 M152 166 H656 M152 266 H656 M656 56 V492 M886 412 H1230 M980 412 V482 M1105 412 V482 M1230 412 V482 M104 120 H152 M104 220 H152 M104 320 H152"
                   />
                   <path
                     class="lane"
-                    d="M152 90 V458 Q152 492 186 492 H852 Q886 492 886 458 V90 Q886 56 852 56 H186 Q152 56 152 90 Z M886 56 H1100 Q1134 56 1134 90 V304 Q1134 338 1100 338 H886 M152 166 H656 M152 266 H656 M656 56 V492 M104 120 H152 M104 220 H152 M104 320 H152"
+                    d="M152 90 V458 Q152 492 186 492 H852 Q886 492 886 458 V90 Q886 56 852 56 H186 Q152 56 152 90 Z M886 56 H1100 Q1134 56 1134 90 V304 Q1134 338 1100 338 H886 M152 166 H656 M152 266 H656 M656 56 V492 M886 412 H1230 M980 412 V482 M1105 412 V482 M1230 412 V482 M104 120 H152 M104 220 H152 M104 320 H152"
                   />
                   <path
                     class="dash"
-                    d="M152 90 V458 Q152 492 186 492 H852 Q886 492 886 458 V90 Q886 56 852 56 H186 Q152 56 152 90 Z M886 56 H1100 Q1134 56 1134 90 V304 Q1134 338 1100 338 H886 M152 166 H656 M152 266 H656 M656 56 V492 M104 120 H152 M104 220 H152 M104 320 H152"
+                    d="M152 90 V458 Q152 492 186 492 H852 Q886 492 886 458 V90 Q886 56 852 56 H186 Q152 56 152 90 Z M886 56 H1100 Q1134 56 1134 90 V304 Q1134 338 1100 338 H886 M152 166 H656 M152 266 H656 M656 56 V492 M886 412 H1230 M980 412 V482 M1105 412 V482 M1230 412 V482 M104 120 H152 M104 220 H152 M104 320 H152"
                   />
                 </g>
 
@@ -247,9 +247,10 @@
                     class="track-arrow track-arrow--3"
                     d="M500 492h22m0 0-6-6m6 6-6 6"
                   />
+                  <!-- Bottom-right return track under Maintenance (Left) -->
                   <path
                     class="track-arrow"
-                    d="M746 492h18m0 0-5-5m5 5-5 5"
+                    d="M764 492h-18m0 0 5-5m-5 5 5 5"
                   />
                   <!-- Central vertical spine (Up) -->
                   <path
@@ -273,14 +274,14 @@
                     class="track-arrow"
                     d="M886 202v18m0 0-5-5m5 5 5-5"
                   />
-                  <!-- Far-right Store loop spine (Up) -->
+                  <!-- Far-right Pack loop spine (Down) -->
                   <path
                     class="track-arrow"
-                    d="M1134 202v-18m0 0-5 5m5-5 5 5"
+                    d="M1134 202v18m0 0-5-5m5 5 5-5"
                   />
                 </g>
 
-                <!-- AGV 1-3 Parking Bays -->
+                <!-- AGV 1-3 Parking & Charging Bays -->
                 <g class="parking-bays" filter="url(#bayShadow)">
                   <g id="parkBay1" class="park-bay">
                     <rect class="park-stall" x="40" y="96" width="68" height="48" rx="6" />
@@ -289,6 +290,7 @@
                     <rect class="park-accent park-accent--1" x="8" y="102" width="4" height="36" rx="2" />
                     <text class="park-label" x="26" y="116">AGV</text>
                     <text class="park-label" x="26" y="132">1</text>
+                    <path class="park-charge-icon" d="M98 100 92 107h4l-1 5 6-7h-4l1-5Z" />
                   </g>
 
                   <g id="parkBay2" class="park-bay">
@@ -298,6 +300,7 @@
                     <rect class="park-accent park-accent--2" x="8" y="202" width="4" height="36" rx="2" />
                     <text class="park-label" x="26" y="216">AGV</text>
                     <text class="park-label" x="26" y="232">2</text>
+                    <path class="park-charge-icon" d="M98 200 92 207h4l-1 5 6-7h-4l1-5Z" />
                   </g>
 
                   <g id="parkBay3" class="park-bay">
@@ -307,6 +310,7 @@
                     <rect class="park-accent park-accent--3" x="8" y="302" width="4" height="36" rx="2" />
                     <text class="park-label" x="26" y="316">AGV</text>
                     <text class="park-label" x="26" y="332">3</text>
+                    <path class="park-charge-icon" d="M98 300 92 307h4l-1 5 6-7h-4l1-5Z" />
                   </g>
                 </g>
 
@@ -583,23 +587,54 @@
                   <text class="station-label" x="1010" y="285">Store 3</text>
                 </g>
 
-                <g filter="url(#bayShadow)">
+                <!-- Spacious 3-Bay Maintenance Parking Yard (x=922..1356, y=364..528) -->
+                <g id="stMaintenanceYard" class="station-group" filter="url(#bayShadow)">
                   <rect
-                    class="floor-dock"
-                    x="956"
-                    y="368"
-                    width="108"
-                    height="124"
-                    rx="6"
+                    class="station"
+                    x="922"
+                    y="364"
+                    width="434"
+                    height="164"
+                    rx="8"
                   />
                   <rect
-                    class="floor-dock-inner"
-                    x="964"
-                    y="376"
-                    width="92"
-                    height="108"
-                    rx="4"
+                    class="station-inner"
+                    x="930"
+                    y="370"
+                    width="418"
+                    height="152"
+                    rx="5"
                   />
+                  <!-- Service stalls M1..M3 pockets (125px pitch, completely unobstructed badges) -->
+                  <rect class="yard-stall-box" x="950" y="446" width="60" height="68" rx="6" />
+                  <rect class="yard-stall-box" x="1075" y="446" width="60" height="68" rx="6" />
+                  <rect class="yard-stall-box" x="1200" y="446" width="60" height="68" rx="6" />
+                  <!-- Access aisle at y=412 & 3 vertical bay spurs -->
+                  <rect class="maint-curb" x="921" y="395" width="326" height="34" rx="14" />
+                  <rect class="maint-curb" x="963" y="412" width="34" height="87" rx="14" />
+                  <rect class="maint-curb" x="1088" y="412" width="34" height="87" rx="14" />
+                  <rect class="maint-curb" x="1213" y="412" width="34" height="87" rx="14" />
+                  <rect class="maint-lane" x="920" y="399" width="323" height="26" rx="11" />
+                  <rect class="maint-lane" x="967" y="412" width="26" height="83" rx="11" />
+                  <rect class="maint-lane" x="1092" y="412" width="26" height="83" rx="11" />
+                  <rect class="maint-lane" x="1217" y="412" width="26" height="83" rx="11" />
+                  <line class="dash" x1="922" y1="412" x2="1230" y2="412" />
+                  <line class="dash" x1="980" y1="412" x2="980" y2="482" />
+                  <line class="dash" x1="1105" y1="412" x2="1105" y2="482" />
+                  <line class="dash" x1="1230" y1="412" x2="1230" y2="482" />
+                  <text class="station-label yard-stall-label" x="980" y="388">M1</text>
+                  <text class="station-label yard-stall-label" x="1105" y="388">M2</text>
+                  <text class="station-label yard-stall-label" x="1230" y="388">M3</text>
+                  <g class="station-icon" transform="translate(1306 426) scale(0.85)">
+                    <path
+                      d="M-11 11 7-7a4.5 4.5 0 0 1 6-6l-3.2 3.2 2.2 2.2 3.2-3.2a4.5 4.5 0 0 1-6 6l-18 18a1.8 1.8 0 0 1-2.5-2.5Z"
+                    />
+                    <path
+                      d="M-12-9l3.5-3.5 15.5 15.5-2.8 2.8-16.2-14.8Zm14.5 12.5 6.5 6.5"
+                    />
+                  </g>
+                  <text class="station-label yard-title" x="1306" y="464">Parkir</text>
+                  <text class="station-label yard-title" x="1306" y="481">Maintenance</text>
                 </g>
 
                 <!-- Pack Station & 2x2 Wooden Pallet Crates -->
@@ -644,6 +679,20 @@
                     <line class="pallet-seam" x1="6" y1="18" x2="50" y2="18" />
                     <line class="pallet-seam" x1="6" y1="38" x2="50" y2="38" />
                   </g>
+                </g>
+
+                <!-- Dynamic shortest-path route preview lines -->
+                <g class="route-paths" aria-hidden="true">
+                  <path class="route-path route-path--1" id="routePath1" d="" />
+                  <path class="route-path route-path--2" id="routePath2" d="" />
+                  <path class="route-path route-path--3" id="routePath3" d="" />
+                </g>
+
+                <!-- K3 Demo Obstacle on Top Track -->
+                <g id="trackObstacle" class="track-obstacle" transform="translate(796 56)" aria-hidden="true">
+                  <rect class="obs-base" x="-10" y="-14" width="20" height="28" rx="4" />
+                  <path class="obs-stripe" d="M-8 -8 8 4M-8 2 6 12" />
+                  <circle class="obs-cone" cx="0" cy="-1" r="4.5" />
                 </g>
 
                 <!-- 2.5D AGV Vehicles (animated by script.js) -->
@@ -703,6 +752,8 @@
                     <circle class="beacon" cx="-20" cy="0" r="3" />
                     <circle class="headlight" cx="24" cy="-9" r="2" />
                     <circle class="headlight" cx="24" cy="7" r="2" />
+                    <circle class="agv-turn agv-turn--left" cx="22" cy="-13" r="2.4" />
+                    <circle class="agv-turn agv-turn--right" cx="22" cy="11" r="2.4" />
                     <g class="agv-cargo" id="agvCargo1">
                       <rect
                         class="cargo-box"
@@ -799,6 +850,8 @@
                     <circle class="beacon" cx="-20" cy="0" r="3" />
                     <circle class="headlight" cx="24" cy="-9" r="2" />
                     <circle class="headlight" cx="24" cy="7" r="2" />
+                    <circle class="agv-turn agv-turn--left" cx="22" cy="-13" r="2.4" />
+                    <circle class="agv-turn agv-turn--right" cx="22" cy="11" r="2.4" />
                     <g class="agv-cargo" id="agvCargo2">
                       <rect
                         class="cargo-box"
@@ -895,6 +948,8 @@
                     <circle class="beacon" cx="-20" cy="0" r="3" />
                     <circle class="headlight" cx="24" cy="-9" r="2" />
                     <circle class="headlight" cx="24" cy="7" r="2" />
+                    <circle class="agv-turn agv-turn--left" cx="22" cy="-13" r="2.4" />
+                    <circle class="agv-turn agv-turn--right" cx="22" cy="11" r="2.4" />
                     <g class="agv-cargo" id="agvCargo3">
                       <rect
                         class="cargo-box"
@@ -1122,10 +1177,24 @@
             <h2 class="section-title" id="agvStatusTitle">Status AGV</h2>
             <div class="agv-cards">
               <article class="agv-card agv-card--1" id="card1">
-                <div class="agv-head">AGV-1</div>
+                <div class="agv-head">
+                  <span>AGV-1</span>
+                  <span class="agv-batt-badge" id="battBadge1" aria-label="Baterai 96 persen">
+                    <svg class="batt-bolt" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true">
+                      <path d="M7 1 2 8h4l-1 5 5-7H6l1-5Z" />
+                    </svg>
+                    <span id="battText1">96%</span>
+                  </span>
+                </div>
+                <div class="batt-track" aria-hidden="true">
+                  <svg class="batt-bar-svg" viewBox="0 0 100 4" preserveAspectRatio="none">
+                    <rect class="batt-bar-bg" width="100" height="4" />
+                    <rect class="batt-bar-fill" id="battFill1" width="96" height="4" />
+                  </svg>
+                </div>
                 <div class="agv-body">
-                  <div class="agv-mini-wrap" aria-hidden="true">
-                    <svg class="agv-mini-svg" viewBox="0 0 84 44">
+                  <div class="agv-mini-wrap">
+                    <svg class="agv-mini-svg" viewBox="0 0 84 44" aria-hidden="true">
                       <rect
                         class="agv-chassis"
                         x="10"
@@ -1169,6 +1238,7 @@
                         />
                       </g>
                     </svg>
+                    <span class="route-meta" id="routeMeta1">Siap &middot; 0 m</span>
                   </div>
                   <div class="state" id="state1" data-state="standby">
                     Standby
@@ -1198,40 +1268,79 @@
                   <div class="metric">
                     <span>Tujuan</span><b id="dest1">Pick Up 1</b>
                   </div>
-                  <button
-                    type="button"
-                    class="agv-toggle-btn"
-                    id="toggleAgv1"
-                    data-agv="0"
-                    aria-pressed="false"
-                    aria-label="Jalankan AGV-1"
-                  >
-                    <svg
-                      class="agv-btn-icon agv-btn-icon--play"
-                      viewBox="0 0 16 16"
-                      fill="currentColor"
-                      aria-hidden="true"
+                  <div class="card-actions">
+                    <button
+                      type="button"
+                      class="agv-toggle-btn"
+                      id="toggleAgv1"
+                      data-agv="0"
+                      aria-pressed="false"
+                      aria-label="Jalankan AGV-1"
                     >
-                      <polygon points="4 3 13 8 4 13 4 3" />
-                    </svg>
-                    <svg
-                      class="agv-btn-icon agv-btn-icon--stop"
-                      viewBox="0 0 16 16"
-                      fill="currentColor"
-                      aria-hidden="true"
+                      <svg
+                        class="agv-btn-icon agv-btn-icon--play"
+                        viewBox="0 0 16 16"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <polygon points="4 3 13 8 4 13 4 3" />
+                      </svg>
+                      <svg
+                        class="agv-btn-icon agv-btn-icon--stop"
+                        viewBox="0 0 16 16"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <rect x="4" y="4" width="8" height="8" rx="1.2" />
+                      </svg>
+                      <span id="toggleLabel1">Jalankan</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="agv-maint-btn"
+                      id="maintAgv1"
+                      data-agv="0"
+                      aria-pressed="false"
+                      aria-label="Kirim AGV-1 ke Maintenance"
+                      title="Kirim ke stasiun Maintenance"
                     >
-                      <rect x="4" y="4" width="8" height="8" rx="1.2" />
-                    </svg>
-                    <span id="toggleLabel1">Jalankan</span>
-                  </button>
+                      <svg
+                        class="agv-btn-icon"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.6"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M10.5 2.5a3 3 0 0 0-3.8 3.8L2.8 10.2a1.4 1.4 0 0 0 2 2l3.9-3.9a3 3 0 0 0 3.8-3.8l-1.7 1.7-1.5-1.5 1.7-1.7Z" />
+                      </svg>
+                      <span id="maintLabel1">Servis</span>
+                    </button>
+                  </div>
                 </div>
               </article>
 
               <article class="agv-card agv-card--2" id="card2">
-                <div class="agv-head">AGV-2</div>
+                <div class="agv-head">
+                  <span>AGV-2</span>
+                  <span class="agv-batt-badge" id="battBadge2" aria-label="Baterai 88 persen">
+                    <svg class="batt-bolt" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true">
+                      <path d="M7 1 2 8h4l-1 5 5-7H6l1-5Z" />
+                    </svg>
+                    <span id="battText2">88%</span>
+                  </span>
+                </div>
+                <div class="batt-track" aria-hidden="true">
+                  <svg class="batt-bar-svg" viewBox="0 0 100 4" preserveAspectRatio="none">
+                    <rect class="batt-bar-bg" width="100" height="4" />
+                    <rect class="batt-bar-fill" id="battFill2" width="88" height="4" />
+                  </svg>
+                </div>
                 <div class="agv-body">
-                  <div class="agv-mini-wrap" aria-hidden="true">
-                    <svg class="agv-mini-svg" viewBox="0 0 84 44">
+                  <div class="agv-mini-wrap">
+                    <svg class="agv-mini-svg" viewBox="0 0 84 44" aria-hidden="true">
                       <rect
                         class="agv-chassis"
                         x="10"
@@ -1275,6 +1384,7 @@
                         />
                       </g>
                     </svg>
+                    <span class="route-meta" id="routeMeta2">Siap &middot; 0 m</span>
                   </div>
                   <div class="state" id="state2" data-state="standby">
                     Standby
@@ -1304,40 +1414,79 @@
                   <div class="metric">
                     <span>Tujuan</span><b id="dest2">Paint Store</b>
                   </div>
-                  <button
-                    type="button"
-                    class="agv-toggle-btn"
-                    id="toggleAgv2"
-                    data-agv="1"
-                    aria-pressed="false"
-                    aria-label="Jalankan AGV-2"
-                  >
-                    <svg
-                      class="agv-btn-icon agv-btn-icon--play"
-                      viewBox="0 0 16 16"
-                      fill="currentColor"
-                      aria-hidden="true"
+                  <div class="card-actions">
+                    <button
+                      type="button"
+                      class="agv-toggle-btn"
+                      id="toggleAgv2"
+                      data-agv="1"
+                      aria-pressed="false"
+                      aria-label="Jalankan AGV-2"
                     >
-                      <polygon points="4 3 13 8 4 13 4 3" />
-                    </svg>
-                    <svg
-                      class="agv-btn-icon agv-btn-icon--stop"
-                      viewBox="0 0 16 16"
-                      fill="currentColor"
-                      aria-hidden="true"
+                      <svg
+                        class="agv-btn-icon agv-btn-icon--play"
+                        viewBox="0 0 16 16"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <polygon points="4 3 13 8 4 13 4 3" />
+                      </svg>
+                      <svg
+                        class="agv-btn-icon agv-btn-icon--stop"
+                        viewBox="0 0 16 16"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <rect x="4" y="4" width="8" height="8" rx="1.2" />
+                      </svg>
+                      <span id="toggleLabel2">Jalankan</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="agv-maint-btn"
+                      id="maintAgv2"
+                      data-agv="1"
+                      aria-pressed="false"
+                      aria-label="Kirim AGV-2 ke Maintenance"
+                      title="Kirim ke stasiun Maintenance"
                     >
-                      <rect x="4" y="4" width="8" height="8" rx="1.2" />
-                    </svg>
-                    <span id="toggleLabel2">Jalankan</span>
-                  </button>
+                      <svg
+                        class="agv-btn-icon"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.6"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M10.5 2.5a3 3 0 0 0-3.8 3.8L2.8 10.2a1.4 1.4 0 0 0 2 2l3.9-3.9a3 3 0 0 0 3.8-3.8l-1.7 1.7-1.5-1.5 1.7-1.7Z" />
+                      </svg>
+                      <span id="maintLabel2">Servis</span>
+                    </button>
+                  </div>
                 </div>
               </article>
 
               <article class="agv-card agv-card--3" id="card3">
-                <div class="agv-head">AGV-3</div>
+                <div class="agv-head">
+                  <span>AGV-3</span>
+                  <span class="agv-batt-badge" id="battBadge3" aria-label="Baterai 80 persen">
+                    <svg class="batt-bolt" viewBox="0 0 12 14" fill="currentColor" aria-hidden="true">
+                      <path d="M7 1 2 8h4l-1 5 5-7H6l1-5Z" />
+                    </svg>
+                    <span id="battText3">80%</span>
+                  </span>
+                </div>
+                <div class="batt-track" aria-hidden="true">
+                  <svg class="batt-bar-svg" viewBox="0 0 100 4" preserveAspectRatio="none">
+                    <rect class="batt-bar-bg" width="100" height="4" />
+                    <rect class="batt-bar-fill" id="battFill3" width="80" height="4" />
+                  </svg>
+                </div>
                 <div class="agv-body">
-                  <div class="agv-mini-wrap" aria-hidden="true">
-                    <svg class="agv-mini-svg" viewBox="0 0 84 44">
+                  <div class="agv-mini-wrap">
+                    <svg class="agv-mini-svg" viewBox="0 0 84 44" aria-hidden="true">
                       <rect
                         class="agv-chassis"
                         x="10"
@@ -1381,6 +1530,7 @@
                         />
                       </g>
                     </svg>
+                    <span class="route-meta" id="routeMeta3">Siap &middot; 0 m</span>
                   </div>
                   <div class="state" id="state3" data-state="standby">
                     Standby
@@ -1410,32 +1560,57 @@
                   <div class="metric">
                     <span>Tujuan</span><b id="dest3">Pick Up 3</b>
                   </div>
-                  <button
-                    type="button"
-                    class="agv-toggle-btn"
-                    id="toggleAgv3"
-                    data-agv="2"
-                    aria-pressed="false"
-                    aria-label="Jalankan AGV-3"
-                  >
-                    <svg
-                      class="agv-btn-icon agv-btn-icon--play"
-                      viewBox="0 0 16 16"
-                      fill="currentColor"
-                      aria-hidden="true"
+                  <div class="card-actions">
+                    <button
+                      type="button"
+                      class="agv-toggle-btn"
+                      id="toggleAgv3"
+                      data-agv="2"
+                      aria-pressed="false"
+                      aria-label="Jalankan AGV-3"
                     >
-                      <polygon points="4 3 13 8 4 13 4 3" />
-                    </svg>
-                    <svg
-                      class="agv-btn-icon agv-btn-icon--stop"
-                      viewBox="0 0 16 16"
-                      fill="currentColor"
-                      aria-hidden="true"
+                      <svg
+                        class="agv-btn-icon agv-btn-icon--play"
+                        viewBox="0 0 16 16"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <polygon points="4 3 13 8 4 13 4 3" />
+                      </svg>
+                      <svg
+                        class="agv-btn-icon agv-btn-icon--stop"
+                        viewBox="0 0 16 16"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <rect x="4" y="4" width="8" height="8" rx="1.2" />
+                      </svg>
+                      <span id="toggleLabel3">Jalankan</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="agv-maint-btn"
+                      id="maintAgv3"
+                      data-agv="2"
+                      aria-pressed="false"
+                      aria-label="Kirim AGV-3 ke Maintenance"
+                      title="Kirim ke stasiun Maintenance"
                     >
-                      <rect x="4" y="4" width="8" height="8" rx="1.2" />
-                    </svg>
-                    <span id="toggleLabel3">Jalankan</span>
-                  </button>
+                      <svg
+                        class="agv-btn-icon"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.6"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M10.5 2.5a3 3 0 0 0-3.8 3.8L2.8 10.2a1.4 1.4 0 0 0 2 2l3.9-3.9a3 3 0 0 0 3.8-3.8l-1.7 1.7-1.5-1.5 1.7-1.7Z" />
+                      </svg>
+                      <span id="maintLabel3">Servis</span>
+                    </button>
+                  </div>
                 </div>
               </article>
             </div>
@@ -1504,6 +1679,88 @@
                   <small>Alarm</small><strong id="alarmCount">0</strong>
                 </div>
               </div>
+              <div class="summary-item">
+                <span
+                  class="summary-icon summary-icon--trips"
+                  aria-hidden="true"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M20 6 9 17l-5-5" />
+                  </svg>
+                </span>
+                <div>
+                  <small>Trip Selesai</small><strong id="tripCount">0</strong>
+                </div>
+              </div>
+              <div class="summary-item">
+                <span
+                  class="summary-icon summary-icon--cycle"
+                  aria-hidden="true"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.9"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="8" />
+                    <path d="M12 8v4l2.5 2" />
+                  </svg>
+                </span>
+                <div>
+                  <small>Siklus Avg</small><strong id="avgCycle">--</strong>
+                </div>
+              </div>
+              <div class="summary-item">
+                <span
+                  class="summary-icon summary-icon--saved"
+                  aria-hidden="true"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M4 17 10 11 14 15 20 7" />
+                    <path d="M15 7h5v5" />
+                  </svg>
+                </span>
+                <div>
+                  <small>Hemat Rute</small><strong id="savedDistCount">0 m</strong>
+                </div>
+              </div>
+              <div class="summary-item">
+                <span
+                  class="summary-icon summary-icon--reroute"
+                  aria-hidden="true"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M3 12h6l3-6 4 12 3-6h2" />
+                  </svg>
+                </span>
+                <div>
+                  <small>Reroute</small><strong id="rerouteCount">0</strong>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -1549,6 +1806,32 @@
                   <path d="M3 3v5h5" />
                 </svg>
                 <span>Reset</span>
+              </button>
+            </div>
+            <div class="demo-controls">
+              <button
+                type="button"
+                class="demo-btn demo-btn--obstacle"
+                id="obstacleToggleBtn"
+                aria-pressed="false"
+                aria-label="Pasang halangan uji di jalur atas"
+              >
+                <svg class="demo-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 2 2.5 13h11L8 2Zm-.7 4.2h1.4v3.4H7.3V6.2Zm0 4.4h1.4v1.4H7.3v-1.4Z" />
+                </svg>
+                <span id="obstacleLabel">Pasang Halangan</span>
+              </button>
+              <button
+                type="button"
+                class="demo-btn demo-btn--estop"
+                id="estopBtn"
+                aria-pressed="false"
+                aria-label="Aktifkan Emergency Stop semua AGV"
+              >
+                <svg class="demo-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <polygon points="5.2 2 10.8 2 14 5.2 14 10.8 10.8 14 5.2 14 2 10.8 2 5.2" />
+                </svg>
+                <span id="estopLabel">E-Stop</span>
               </button>
             </div>
             <div class="speedline">

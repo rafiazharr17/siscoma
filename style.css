@@ -98,6 +98,8 @@
   --tag-running-text: var(--palette-emerald-800);
   --tag-paused-bg: #fef3c7;
   --tag-paused-text: #92400e;
+  --tag-estop-bg: #fee2e2;
+  --tag-estop-text: #991b1b;
 
   --state-standby: var(--palette-slate-700);
   --state-running: var(--palette-emerald-700);
@@ -105,7 +107,26 @@
   --state-unloading: var(--palette-cyan-700);
   --state-waiting: var(--palette-amber-600);
   --state-returning: #1e40af;
+  --state-charging: var(--palette-emerald-700);
+  --state-service: var(--palette-cyan-700);
+  --state-estop: var(--palette-crimson-700);
   --state-manual-stop: var(--palette-crimson-800);
+
+  --batt-ok: var(--palette-emerald-700);
+  --batt-warn: var(--palette-amber-600);
+  --batt-low: var(--palette-crimson-700);
+  --batt-track-bg: #e2e8f0;
+
+  --maint-btn-bg: #f1f5f9;
+  --maint-btn-text: #0f172a;
+  --maint-btn-border: #cbd5e1;
+  --demo-btn-bg: #f1f5f9;
+  --demo-btn-text: #0f172a;
+  --demo-btn-border: #94a3b8;
+  --route-meta-bg: #e2e8f0;
+  --route-meta-text: #0f172a;
+  --route-reroute-bg: #fef3c7;
+  --route-reroute-text: #92400e;
 
   --accent-primary: var(--palette-cobalt-700);
   --btn-start-bg: var(--palette-emerald-700);
@@ -127,6 +148,10 @@
   --summary-icon-running: var(--palette-emerald-700);
   --summary-icon-waiting: var(--palette-amber-600);
   --summary-icon-alarm: var(--palette-crimson-700);
+  --summary-icon-trips: var(--palette-emerald-700);
+  --summary-icon-cycle: var(--palette-cobalt-700);
+  --summary-icon-saved: var(--palette-cyan-700);
+  --summary-icon-reroute: var(--palette-amber-600);
 
   /* SVG 2.5D Factory Map (Light Mode) */
   --svg-floor: var(--palette-slate-200);
@@ -206,6 +231,8 @@
     --tag-running-text: var(--palette-emerald-200);
     --tag-paused-bg: #451a03;
     --tag-paused-text: #fde68a;
+    --tag-estop-bg: #7f1d1d;
+    --tag-estop-text: #fecaca;
 
     --state-standby: var(--palette-slate-300);
     --state-running: var(--palette-emerald-400);
@@ -213,7 +240,26 @@
     --state-unloading: var(--palette-cyan-400);
     --state-waiting: var(--palette-amber-400);
     --state-returning: #93c5fd;
+    --state-charging: var(--palette-emerald-400);
+    --state-service: var(--palette-cyan-400);
+    --state-estop: #fca5a5;
     --state-manual-stop: #fca5a5;
+
+    --batt-ok: var(--palette-emerald-400);
+    --batt-warn: var(--palette-amber-400);
+    --batt-low: var(--palette-crimson-400);
+    --batt-track-bg: #24334a;
+
+    --maint-btn-bg: #1e2d45;
+    --maint-btn-text: #f1f5f9;
+    --maint-btn-border: #3b5170;
+    --demo-btn-bg: #1b2a42;
+    --demo-btn-text: #f1f5f9;
+    --demo-btn-border: #475f82;
+    --route-meta-bg: #1e2d45;
+    --route-meta-text: #e2e8f0;
+    --route-reroute-bg: #451a03;
+    --route-reroute-text: #fde68a;
 
     --accent-primary: var(--palette-cobalt-400);
     --btn-reset-bg: #1e40af;
@@ -231,6 +277,10 @@
     --summary-icon-running: var(--palette-emerald-400);
     --summary-icon-waiting: var(--palette-amber-400);
     --summary-icon-alarm: var(--palette-crimson-400);
+    --summary-icon-trips: var(--palette-emerald-400);
+    --summary-icon-cycle: var(--palette-cobalt-400);
+    --summary-icon-saved: var(--palette-cyan-400);
+    --summary-icon-reroute: var(--palette-amber-400);
 
     /* Concrete factory floor preserved as in reference screenshot */
     --svg-floor: #b8c0ca;
@@ -290,6 +340,8 @@
   --tag-running-text: var(--palette-emerald-200);
   --tag-paused-bg: #451a03;
   --tag-paused-text: #fde68a;
+  --tag-estop-bg: #7f1d1d;
+  --tag-estop-text: #fecaca;
 
   --state-standby: var(--palette-slate-300);
   --state-running: var(--palette-emerald-400);
@@ -297,7 +349,26 @@
   --state-unloading: var(--palette-cyan-400);
   --state-waiting: var(--palette-amber-400);
   --state-returning: #93c5fd;
+  --state-charging: var(--palette-emerald-400);
+  --state-service: var(--palette-cyan-400);
+  --state-estop: #fca5a5;
   --state-manual-stop: #fca5a5;
+
+  --batt-ok: var(--palette-emerald-400);
+  --batt-warn: var(--palette-amber-400);
+  --batt-low: var(--palette-crimson-400);
+  --batt-track-bg: #24334a;
+
+  --maint-btn-bg: #1e2d45;
+  --maint-btn-text: #f1f5f9;
+  --maint-btn-border: #3b5170;
+  --demo-btn-bg: #1b2a42;
+  --demo-btn-text: #f1f5f9;
+  --demo-btn-border: #475f82;
+  --route-meta-bg: #1e2d45;
+  --route-meta-text: #e2e8f0;
+  --route-reroute-bg: #451a03;
+  --route-reroute-text: #fde68a;
 
   --accent-primary: var(--palette-cobalt-400);
   --btn-reset-bg: #1e40af;
@@ -315,6 +386,10 @@
   --summary-icon-running: var(--palette-emerald-400);
   --summary-icon-waiting: var(--palette-amber-400);
   --summary-icon-alarm: var(--palette-crimson-400);
+  --summary-icon-trips: var(--palette-emerald-400);
+  --summary-icon-cycle: var(--palette-cobalt-400);
+  --summary-icon-saved: var(--palette-cyan-400);
+  --summary-icon-reroute: var(--palette-amber-400);
 
   /* Concrete factory floor preserved as in reference screenshot */
   --svg-floor: #b8c0ca;
@@ -446,6 +521,11 @@ input:focus-visible {
 .tag[data-state="paused"] {
   background: var(--tag-paused-bg);
   color: var(--tag-paused-text);
+}
+
+.tag[data-state="estop"] {
+  background: var(--tag-estop-bg);
+  color: var(--tag-estop-text);
 }
 
 .theme-toggle {
@@ -638,6 +718,29 @@ input:focus-visible {
   font-size: 13.5px;
 }
 
+.yard-stall-label {
+  font-size: 11px;
+}
+
+.yard-title {
+  font-size: 11.5px;
+}
+
+.yard-stall-box {
+  fill: var(--svg-station-fill);
+  stroke: var(--svg-station-stroke);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.maint-curb {
+  fill: var(--svg-track-edge);
+}
+
+.maint-lane {
+  fill: var(--svg-track-lane);
+}
+
 .station-icon {
   fill: none;
   stroke: var(--svg-station-text);
@@ -680,6 +783,37 @@ input:focus-visible {
   text-anchor: middle;
 }
 
+.route-path {
+  fill: none;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 8 6;
+  opacity: 0.8;
+  transition: opacity var(--motion-duration) var(--motion-ease);
+}
+
+.route-path.is-hidden {
+  display: none;
+}
+
+.route-path--1 {
+  stroke: #60a5fa;
+}
+
+.route-path--2 {
+  stroke: #f87171;
+}
+
+.route-path--3 {
+  stroke: #4ade80;
+}
+
+.route-path.is-rerouted {
+  stroke: #fbbf24;
+  opacity: 0.95;
+}
+
 .park-stall {
   fill: var(--svg-park-fill);
   stroke: var(--svg-park-line);
@@ -692,6 +826,50 @@ input:focus-visible {
 .park-bay.is-returning .park-stall {
   stroke: var(--focus-ring);
   stroke-width: 2.8;
+}
+
+.park-bay.is-charging .park-stall {
+  stroke: #16a34a;
+  stroke-width: 2.8;
+}
+
+.park-charge-icon {
+  fill: #4ade80;
+  stroke: #0f172a;
+  stroke-width: 0.7;
+  opacity: 0;
+  transition: opacity var(--motion-duration) var(--motion-ease);
+}
+
+.park-bay.is-charging .park-charge-icon {
+  opacity: 1;
+}
+
+.track-obstacle {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms var(--motion-ease);
+}
+
+.track-obstacle.is-active {
+  opacity: 1;
+}
+
+.obs-base {
+  fill: #fbbf24;
+  stroke: #0f172a;
+  stroke-width: 1.6;
+}
+
+.obs-stripe {
+  stroke: #0f172a;
+  stroke-width: 2.4;
+}
+
+.obs-cone {
+  fill: #dc2626;
+  stroke: #ffffff;
+  stroke-width: 1.2;
 }
 
 .park-guide {
@@ -832,9 +1010,29 @@ input:focus-visible {
   stroke-width: 3.6;
   stroke-linecap: round;
   opacity: 0;
+  transition: opacity 150ms var(--motion-ease);
+}
+
+.vehicle.is-moving .front-guard {
+  opacity: 0.28;
 }
 
 .vehicle.is-waiting .front-guard {
+  opacity: 1;
+}
+
+.vehicle.is-estop .front-guard {
+  opacity: 1;
+  stroke: #ef4444;
+}
+
+.agv-turn {
+  fill: #f59e0b;
+  opacity: 0;
+}
+
+.vehicle.is-turn-left .agv-turn--left,
+.vehicle.is-turn-right .agv-turn--right {
   opacity: 1;
 }
 
@@ -957,12 +1155,47 @@ input:focus-visible {
   fill: #ffffff;
 }
 
+.vehicle.is-charging:not(.is-waiting) .agv-action-pill {
+  opacity: 1;
+  fill: #14532d;
+  stroke: #4ade80;
+}
+
+.vehicle.is-charging:not(.is-waiting) .agv-action-text {
+  opacity: 1;
+  fill: #dcfce7;
+}
+
+.vehicle.is-service:not(.is-waiting) .agv-action-pill {
+  opacity: 1;
+  fill: #0e7490;
+  stroke: #38bdf8;
+}
+
+.vehicle.is-service:not(.is-waiting) .agv-action-text {
+  opacity: 1;
+  fill: #ffffff;
+}
+
+.vehicle.is-rerouted:not(.is-waiting):not(.is-loading):not(.is-unloading):not(.is-service):not(.is-charging):not(.is-returning) .agv-action-pill {
+  opacity: 1;
+  fill: #78350f;
+  stroke: #fbbf24;
+}
+
+.vehicle.is-rerouted:not(.is-waiting):not(.is-loading):not(.is-unloading):not(.is-service):not(.is-charging):not(.is-returning) .agv-action-text {
+  opacity: 1;
+  fill: #fef3c7;
+}
+
+.vehicle.is-estop .agv-action-pill,
 .vehicle.is-manual-stopped .agv-action-pill {
   opacity: 1;
   fill: #7f1d1d;
   stroke: #fca5a5;
 }
 
+.vehicle.is-estop .agv-action-text,
 .vehicle.is-manual-stopped .agv-action-text {
   opacity: 1;
   fill: #fef2f2;
@@ -1139,11 +1372,74 @@ input:focus-visible {
 .agv-head {
   background: var(--agv-color);
   color: var(--palette-white);
-  text-align: center;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
   font-family: var(--font-mono);
   font-size: 13px;
   font-weight: 800;
-  padding: 6px 8px;
+  padding: 5px 8px;
+}
+
+.agv-batt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(2, 6, 23, 0.35);
+  color: var(--palette-white);
+  font-variant-numeric: tabular-nums;
+}
+
+.agv-batt-badge.is-low {
+  background: #7f1d1d;
+  color: #fef2f2;
+}
+
+.agv-batt-badge.is-charging {
+  background: #14532d;
+  color: #dcfce7;
+}
+
+.batt-bolt {
+  width: 9px;
+  height: 11px;
+  flex-shrink: 0;
+}
+
+.batt-track {
+  width: 100%;
+  height: 4px;
+  background: var(--batt-track-bg);
+}
+
+.batt-bar-svg {
+  display: block;
+  width: 100%;
+  height: 4px;
+}
+
+.batt-bar-bg {
+  fill: var(--batt-track-bg);
+}
+
+.batt-bar-fill {
+  fill: var(--batt-ok);
+  transition:
+    width var(--motion-duration) var(--motion-ease),
+    fill var(--motion-duration) var(--motion-ease);
+}
+
+.agv-card.is-batt-warn .batt-bar-fill {
+  fill: var(--batt-warn);
+}
+
+.agv-card.is-batt-low .batt-bar-fill {
+  fill: var(--batt-low);
 }
 
 .agv-body {
@@ -1154,8 +1450,28 @@ input:focus-visible {
 
 .agv-mini-wrap {
   display: flex;
-  justify-content: center;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
   margin-bottom: 4px;
+}
+
+.route-meta {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--route-meta-bg);
+  color: var(--route-meta-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.route-meta.is-rerouted {
+  background: var(--route-reroute-bg);
+  color: var(--route-reroute-text);
 }
 
 .agv-mini-svg {
@@ -1199,6 +1515,18 @@ input:focus-visible {
   color: var(--state-returning);
 }
 
+.state[data-state="charging"] {
+  color: var(--state-charging);
+}
+
+.state[data-state="service"] {
+  color: var(--state-service);
+}
+
+.state[data-state="estop"] {
+  color: var(--state-estop);
+}
+
 .state[data-state="paused"] {
   color: var(--state-loading);
 }
@@ -1207,9 +1535,15 @@ input:focus-visible {
   color: var(--state-manual-stop);
 }
 
-.agv-toggle-btn {
-  width: 100%;
+.card-actions {
+  display: flex;
+  gap: 5px;
   margin-top: 6px;
+}
+
+.agv-toggle-btn {
+  flex: 1;
+  min-width: 0;
   min-height: 36px;
   padding: 5px 8px;
   border: 0;
@@ -1227,6 +1561,53 @@ input:focus-visible {
   transition:
     background-color var(--motion-duration) var(--motion-ease),
     transform 100ms var(--motion-ease);
+}
+
+.agv-maint-btn {
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 1px solid var(--maint-btn-border);
+  border-radius: 6px;
+  background: var(--maint-btn-bg);
+  color: var(--maint-btn-text);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-duration) var(--motion-ease),
+    border-color var(--motion-duration) var(--motion-ease),
+    transform 100ms var(--motion-ease);
+}
+
+.agv-maint-btn:hover {
+  filter: brightness(1.06);
+}
+
+.agv-maint-btn:active {
+  transform: translateY(1px);
+}
+
+.agv-maint-btn[aria-pressed="true"] {
+  background: var(--palette-cyan-700);
+  border-color: var(--palette-cyan-400);
+  color: var(--palette-white);
+}
+
+.agv-maint-btn[data-mode="complete"] {
+  background: var(--palette-emerald-700);
+  border-color: var(--palette-emerald-400);
+  color: var(--palette-white);
+}
+
+.agv-maint-btn:disabled,
+.agv-toggle-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .agv-toggle-btn:hover {
@@ -1316,8 +1697,8 @@ input:focus-visible {
 /* Summary Panel */
 .summary-grid {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
 }
 
 .summary-item {
@@ -1353,6 +1734,76 @@ input:focus-visible {
 
 .summary-icon--alarm {
   color: var(--summary-icon-alarm);
+}
+
+.summary-icon--trips {
+  color: var(--summary-icon-trips);
+}
+
+.summary-icon--cycle {
+  color: var(--summary-icon-cycle);
+}
+
+.summary-icon--saved {
+  color: var(--summary-icon-saved);
+}
+
+.summary-icon--reroute {
+  color: var(--summary-icon-reroute);
+}
+
+.demo-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.demo-btn {
+  min-height: 38px;
+  padding: 5px 8px;
+  border: 1px solid var(--demo-btn-border);
+  border-radius: 6px;
+  background: var(--demo-btn-bg);
+  color: var(--demo-btn-text);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-duration) var(--motion-ease),
+    border-color var(--motion-duration) var(--motion-ease),
+    transform 100ms var(--motion-ease);
+}
+
+.demo-btn:hover {
+  filter: brightness(1.06);
+}
+
+.demo-btn:active {
+  transform: translateY(1px);
+}
+
+.demo-btn-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.demo-btn--obstacle[aria-pressed="true"] {
+  background: #b45309;
+  border-color: #f59e0b;
+  color: var(--palette-white);
+}
+
+.demo-btn--estop[aria-pressed="true"] {
+  background: var(--palette-crimson-700);
+  border-color: #fca5a5;
+  color: var(--palette-white);
 }
 
 .summary-item small {
@@ -1692,14 +2143,14 @@ input:focus-visible {
   }
 
   .agv-head {
-    padding: 4px 6px;
+    padding: 4px 7px;
     font-size: 12px;
   }
 
   .agv-body {
-    padding: 5px 8px 6px;
+    padding: 4px 8px 6px;
     font-size: 11px;
-    line-height: 1.4;
+    line-height: 1.38;
   }
 
   .agv-mini-wrap {
@@ -1707,8 +2158,8 @@ input:focus-visible {
   }
 
   .agv-mini-svg {
-    width: 46px;
-    height: 20px;
+    width: 44px;
+    height: 18px;
   }
 
   .state {
@@ -1720,53 +2171,67 @@ input:focus-visible {
     padding: 2px 0;
   }
 
-  .agv-toggle-btn {
-    min-height: 28px;
+  .card-actions {
     margin-top: 4px;
+  }
+
+  .agv-toggle-btn,
+  .agv-maint-btn {
+    min-height: 28px;
     padding: 4px 6px;
     font-size: 11px;
   }
 
   .summary-grid {
-    gap: 5px;
+    gap: 5px 8px;
   }
 
   .summary-item {
-    gap: 10px;
+    gap: 8px;
   }
 
   .summary-icon {
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
   }
 
   .summary-icon svg {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
   }
 
   .summary-item small {
-    font-size: 11px;
+    font-size: 10px;
   }
 
   .summary-item strong {
-    font-size: 15px;
+    font-size: 13.5px;
   }
 
   .btn {
-    min-height: 54px;
-    padding: 6px 4px;
-    gap: 4px;
-    font-size: 12px;
+    min-height: 46px;
+    padding: 5px 4px;
+    gap: 3px;
+    font-size: 11.5px;
   }
 
   .btn-icon {
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
+  }
+
+  .demo-controls {
+    margin-top: 6px;
+  }
+
+  .demo-btn {
+    min-height: 28px;
+    padding: 4px 6px;
+    font-size: 11px;
   }
 
   .speedline {
-    margin-top: 9px;
+    margin-top: 7px;
     font-size: 11.5px;
   }
 
@@ -1775,8 +2240,8 @@ input:focus-visible {
   }
 
   .clock-row {
-    margin-top: 7px;
-    padding-top: 6px;
+    margin-top: 5px;
+    padding-top: 5px;
     font-size: 11.5px;
   }
 
@@ -1801,7 +2266,9 @@ input:focus-visible {
 @media (pointer: coarse), (max-width: 1024px) {
   .theme-toggle,
   .filter-btn,
-  .agv-toggle-btn {
+  .agv-toggle-btn,
+  .agv-maint-btn,
+  .demo-btn {
     min-height: 44px;
   }
 }
