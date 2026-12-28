@@ -123,6 +123,17 @@
     };
   }
 
+  function sampleAgv(agv, offset = 0) {
+    if (agv.inLoop) {
+      return sampleRoute(agv.route.loop, agv.distance + offset);
+    }
+    const dist = Math.max(0, agv.distance + offset);
+    if (dist < agv.route.entry.total) {
+      return sampleRoute(agv.route.entry, dist);
+    }
+    return sampleRoute(agv.route.loop, dist - agv.route.entry.total);
+  }
+
   function crossesCheckpoint(prevDist, nextDist, target) {
     if (nextDist >= prevDist) {
       return prevDist < target && nextDist >= target;
@@ -150,7 +161,9 @@
     const posJ = positions[j];
 
     if (!isClosingInOn(posI, probeList[i], posJ)) return false;
-    if (other.phase === "loading" || other.phase === "unloading") return true;
+    if (!other.enabled || other.phase === "loading" || other.phase === "unloading") {
+      return true;
+    }
 
     const otherClosing = isClosingInOn(posJ, probeList[j], posI);
     if (!otherClosing) return true;
@@ -190,10 +203,14 @@
   const AGV_ROUTES = [
     {
       name: "AGV-1",
-      initialDistance: 390,
-      initialCargo: true,
-      waypoints: [
-        [136, 56, "Top Track"],
+      initialCargo: false,
+      entryWaypoints: [
+        [75, 120, "Parkir AGV 1"],
+        [152, 120, "Jalur Keluar 1"],
+        [152, 56, "Top Track"],
+      ],
+      loopWaypoints: [
+        [152, 56, "Top Track"],
         [886, 56, "Center Track"],
         [886, 338, "Center Track"],
         [1134, 338, "Right Track"],
@@ -202,17 +219,17 @@
         [886, 492, "Bottom Track"],
         [656, 492, "Center Track"],
         [656, 166, "Middle Track"],
-        [136, 166, "Left Track"],
-        [136, 56, "Top Track"],
+        [152, 166, "Left Track"],
+        [152, 56, "Top Track"],
       ],
       pickup: {
-        distance: 260,
+        distance: 244,
         stationId: "stPickUp1",
         stationName: "Pick Up 1",
         dockSide: 1,
       },
       dropoff: {
-        distance: 809,
+        distance: 793,
         stationId: "stStore1",
         stationName: "Store 1",
         dockSide: -1,
@@ -220,23 +237,27 @@
     },
     {
       name: "AGV-2",
-      initialDistance: 170,
       initialCargo: false,
-      waypoints: [
-        [136, 266, "Middle Track"],
+      entryWaypoints: [
+        [75, 220, "Parkir AGV 2"],
+        [152, 220, "Jalur Keluar 2"],
+        [152, 266, "Middle Track"],
+      ],
+      loopWaypoints: [
+        [152, 266, "Middle Track"],
         [656, 266, "Center Track"],
         [656, 166, "Middle Track"],
-        [136, 166, "Left Track"],
-        [136, 266, "Middle Track"],
+        [152, 166, "Left Track"],
+        [152, 266, "Middle Track"],
       ],
       pickup: {
-        distance: 260,
+        distance: 249,
         stationId: "stPaintStore",
         stationName: "Paint Store",
         dockSide: -1,
       },
       dropoff: {
-        distance: 564,
+        distance: 548,
         stationId: "stPartStore",
         stationName: "Line Assy (Part Store)",
         dockSide: 1,
@@ -244,23 +265,27 @@
     },
     {
       name: "AGV-3",
-      initialDistance: 135,
       initialCargo: false,
-      waypoints: [
-        [136, 492, "Bottom Track"],
+      entryWaypoints: [
+        [75, 320, "Parkir AGV 3"],
+        [152, 320, "Jalur Keluar 3"],
+        [152, 492, "Bottom Track"],
+      ],
+      loopWaypoints: [
+        [152, 492, "Bottom Track"],
         [656, 492, "Center Track"],
         [656, 166, "Middle Track"],
-        [136, 166, "Left Track"],
-        [136, 492, "Bottom Track"],
+        [152, 166, "Left Track"],
+        [152, 492, "Bottom Track"],
       ],
       pickup: {
-        distance: 260,
+        distance: 249,
         stationId: "stPickUp3",
         stationName: "Pick Up 3",
         dockSide: -1,
       },
       dropoff: {
-        distance: 690,
+        distance: 674,
         stationId: "stLineAssy3",
         stationName: "Line Assy",
         dockSide: 1,
@@ -271,8 +296,10 @@
   function createInitialFleet(compiledRoutes) {
     return compiledRoutes.map((route) => ({
       route,
-      distance: route.initialDistance,
+      inLoop: false,
+      distance: 0,
       cargo: route.initialCargo,
+      enabled: false,
       phase: "driving",
       dwellElapsed: 0,
       dwellDuration: BASE_DWELL_SEC,
@@ -312,7 +339,8 @@
 
     const compiledRoutes = AGV_ROUTES.map((cfg) => ({
       ...cfg,
-      ...buildSegments(cfg.waypoints),
+      entry: buildSegments(cfg.entryWaypoints),
+      loop: buildSegments(cfg.loopWaypoints),
     }));
 
     const stationIds = [
@@ -331,12 +359,19 @@
     ];
 
     let fleet = createInitialFleet(compiledRoutes);
-    let running = false;
     let last = 0;
     let elapsed = 0;
     let speed = 60;
     let raf = 0;
     let filter = "all";
+
+    function isAnyActive() {
+      return fleet.some((agv) => agv.enabled);
+    }
+
+    function isAllActive() {
+      return fleet.every((agv) => agv.enabled);
+    }
 
     function addLog(message) {
       const logs = $("logs");
@@ -366,14 +401,16 @@
 
     function stepSimulation(dt) {
       const stepDist = ((BASE_SPEED_PX * speed) / 60) * dt;
-      const positions = fleet.map((agv) => sampleRoute(agv.route, agv.distance));
+      const positions = fleet.map((agv) => sampleAgv(agv, 0));
       const probeList = fleet.map((agv) =>
-        LOOKAHEAD_STEPS.map((L) => sampleRoute(agv.route, agv.distance + L)),
+        LOOKAHEAD_STEPS.map((L) => sampleAgv(agv, L)),
       );
 
       for (let i = 0; i < fleet.length; i++) {
         const agv = fleet[i];
         const route = agv.route;
+
+        if (!agv.enabled) continue;
 
         if (agv.phase === "loading" || agv.phase === "unloading") {
           agv.dwellElapsed += dt;
@@ -408,8 +445,21 @@
         agv.blockedBy = null;
         agv.yieldLoggedFor = null;
 
-        const prevDist = agv.distance;
-        const wrappedNext = (prevDist + stepDist) % route.total;
+        let prevDist = agv.distance;
+        let wrappedNext;
+
+        if (!agv.inLoop) {
+          const nextEntry = prevDist + stepDist;
+          if (nextEntry < route.entry.total) {
+            agv.distance = nextEntry;
+            continue;
+          }
+          agv.inLoop = true;
+          prevDist = 0;
+          wrappedNext = (nextEntry - route.entry.total) % route.loop.total;
+        } else {
+          wrappedNext = (prevDist + stepDist) % route.loop.total;
+        }
 
         if (
           !agv.cargo &&
@@ -442,6 +492,8 @@
     }
 
     function render() {
+      const anyActive = isAnyActive();
+      const allActive = isAllActive();
       let drivingCount = 0;
       let waitingCount = 0;
       const dockingStations = new Set();
@@ -449,20 +501,29 @@
       for (let i = 0; i < fleet.length; i++) {
         const agv = fleet[i];
         const idx = i + 1;
-        const sample = sampleRoute(agv.route, agv.distance);
+        const sample = sampleAgv(agv, 0);
         const isHidden = filter !== "all" && filter !== String(idx);
+        const isEnabled = agv.enabled;
+        const isParked = !isEnabled && !agv.inLoop && agv.distance === 0;
+        const isManualStopped = anyActive && !isEnabled && !isParked;
 
         const vehicleEl = $("agv" + idx);
         vehicleEl.setAttribute("transform", `translate(${sample.x} ${sample.y})`);
         vehicleEl.classList.toggle("is-hidden", isHidden);
         vehicleEl.classList.toggle("has-cargo", agv.cargo);
+        vehicleEl.setAttribute("aria-pressed", String(isEnabled));
+        vehicleEl.setAttribute(
+          "aria-label",
+          `${isEnabled ? "Hentikan" : "Jalankan"} ${agv.route.name}`,
+        );
 
-        const isLoading = running && agv.phase === "loading";
-        const isUnloading = running && agv.phase === "unloading";
-        const isWaiting = running && agv.phase === "waiting";
+        const isLoading = isEnabled && agv.phase === "loading";
+        const isUnloading = isEnabled && agv.phase === "unloading";
+        const isWaiting = isEnabled && agv.phase === "waiting";
         vehicleEl.classList.toggle("is-loading", isLoading);
         vehicleEl.classList.toggle("is-unloading", isUnloading);
         vehicleEl.classList.toggle("is-waiting", isWaiting);
+        vehicleEl.classList.toggle("is-manual-stopped", isManualStopped);
 
         $("agvRot" + idx).setAttribute("transform", `rotate(${sample.angle})`);
 
@@ -490,7 +551,13 @@
           cargoEl.setAttribute("transform", "translate(0 0)");
           cargoEl.removeAttribute("opacity");
           ringEl.setAttribute("stroke-dashoffset", "100");
-          actionEl.textContent = isWaiting ? "TUNGGU" : "";
+          if (isWaiting) {
+            actionEl.textContent = "TUNGGU";
+          } else if (isManualStopped) {
+            actionEl.textContent = "STOP";
+          } else {
+            actionEl.textContent = "";
+          }
         }
 
         const cardEl = $("card" + idx);
@@ -501,12 +568,25 @@
           ? agv.route.dropoff.stationName
           : agv.route.pickup.stationName;
 
+        const toggleEl = $("toggleAgv" + idx);
+        toggleEl.setAttribute("aria-pressed", String(isEnabled));
+        toggleEl.setAttribute(
+          "aria-label",
+          `${isEnabled ? "Hentikan" : "Jalankan"} ${agv.route.name}`,
+        );
+        $("toggleLabel" + idx).textContent = isEnabled ? "Hentikan" : "Jalankan";
+
         const stateEl = $("state" + idx);
         const posEl = $("pos" + idx);
-        if (!running) {
+        if (!anyActive || isParked) {
           stateEl.textContent = "Standby";
           stateEl.dataset.state = "standby";
-          posEl.textContent = "(Berhenti)";
+          posEl.textContent = isParked && anyActive ? "(Di Parkir)" : "(Berhenti)";
+        } else if (!isEnabled) {
+          stateEl.textContent = "Berhenti (Manual)";
+          stateEl.dataset.state = "manual-stop";
+          posEl.textContent = "(Manual Stop)";
+          waitingCount++;
         } else if (isLoading) {
           stateEl.textContent = "Angkat Barang";
           stateEl.dataset.state = "loading";
@@ -542,51 +622,113 @@
       $("alarmCount").textContent = "0";
 
       const systemState = $("systemState");
-      systemState.textContent = running ? "SYSTEM RUNNING" : "STANDBY";
-      systemState.dataset.state = running ? "running" : "standby";
+      systemState.textContent = anyActive ? "SYSTEM RUNNING" : "STANDBY";
+      systemState.dataset.state = anyActive ? "running" : "standby";
 
       $("clock").textContent = formatClock(elapsed);
-      $("startBtn").disabled = running;
-      $("pauseBtn").disabled = !running;
+      $("startBtn").disabled = allActive;
+      $("pauseBtn").disabled = !anyActive;
+    }
+
+    function syncLoop() {
+      if (isAnyActive()) {
+        if (!raf) {
+          last = 0;
+          raf = requestAnimationFrame(frame);
+        }
+      } else if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+        last = 0;
+      }
+    }
+
+    function toggleAgv(index) {
+      const agv = fleet[index];
+      if (!agv) return;
+      agv.enabled = !agv.enabled;
+      agv.yieldLoggedFor = null;
+      if (!agv.enabled && agv.phase === "waiting") {
+        agv.phase = "driving";
+        agv.blockedBy = null;
+      }
+      addLog(
+        `${agv.route.name} ${agv.enabled ? "dijalankan manual" : "diberhentikan manual"}`,
+      );
+      syncLoop();
+      render();
     }
 
     function frame(ts) {
-      if (!running) return;
+      if (!isAnyActive()) {
+        raf = 0;
+        return;
+      }
       if (!last) last = ts;
       const dt = Math.min((ts - last) / 1000, 0.1);
       last = ts;
       elapsed += dt;
       stepSimulation(dt);
       render();
-      raf = requestAnimationFrame(frame);
+      if (isAnyActive()) {
+        raf = requestAnimationFrame(frame);
+      } else {
+        raf = 0;
+      }
     }
 
     $("startBtn").addEventListener("click", () => {
-      if (running) return;
-      running = true;
-      last = 0;
+      if (isAllActive()) return;
+      for (let i = 0; i < fleet.length; i++) {
+        fleet[i].enabled = true;
+        fleet[i].yieldLoggedFor = null;
+      }
       addLog("Semua AGV mulai bergerak");
+      syncLoop();
       render();
-      raf = requestAnimationFrame(frame);
     });
 
     $("pauseBtn").addEventListener("click", () => {
-      running = false;
-      cancelAnimationFrame(raf);
-      last = 0;
+      if (!isAnyActive()) return;
+      for (let i = 0; i < fleet.length; i++) {
+        fleet[i].enabled = false;
+        if (fleet[i].phase === "waiting") {
+          fleet[i].phase = "driving";
+          fleet[i].blockedBy = null;
+        }
+      }
       addLog("Simulasi dijeda");
+      syncLoop();
       render();
     });
 
     $("resetBtn").addEventListener("click", () => {
-      running = false;
       cancelAnimationFrame(raf);
+      raf = 0;
       elapsed = 0;
       last = 0;
       fleet = createInitialFleet(compiledRoutes);
-      addLog("Simulasi di-reset ke posisi awal");
+      addLog("Simulasi di-reset ke posisi parkir awal");
       render();
     });
+
+    for (let i = 0; i < fleet.length; i++) {
+      const idx = i + 1;
+      const toggleBtnEl = $("toggleAgv" + idx);
+      if (toggleBtnEl) {
+        toggleBtnEl.addEventListener("click", () => toggleAgv(i));
+      }
+      const vehicleEl = $("agv" + idx);
+      if (vehicleEl) {
+        vehicleEl.addEventListener("click", () => toggleAgv(i));
+        vehicleEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggleAgv(i);
+          }
+        });
+      }
+    }
 
     $("speed").addEventListener("input", (e) => {
       speed = Number(e.target.value);
