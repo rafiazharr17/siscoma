@@ -233,7 +233,7 @@
     return seg && seg.fromNode && seg.toNode ? `${seg.fromNode}->${seg.toNode}` : "";
   }
 
-  function getDistToEdge(agv, targetKey) {
+  function getDistToEdge(agv, targetKey, maxScan = 180) {
     if (!agv.plan || !agv.plan.segments.length) return Infinity;
     const st = getPlanStateAt(agv.plan, agv.plan.dist);
     if (getSegKey(st.seg) === targetKey) return 0;
@@ -242,9 +242,15 @@
       const seg = agv.plan.segments[s];
       if (getSegKey(seg) === targetKey) return dist;
       dist += seg.length;
-      if (dist > 140) break;
+      if (dist > maxScan) break;
     }
     return Infinity;
+  }
+
+  function isMutualEscapeLeader(a, b) {
+    if (a.isRerouted !== b.isRerouted) return a.isRerouted;
+    if (a.cargo !== b.cargo) return !a.cargo;
+    return a.index > b.index;
   }
 
   function isOnCorridor(agv, keys) {
@@ -318,26 +324,33 @@
       }
     }
 
-    // Single-lane bridge gate on BC <-> BR <-> MR_DOCK for Pass-2 detours
+    // Single-lane bridge gate on BC <-> BR <-> MR_MAINT <-> MR_DOCK for Pass-2 detours
     if (me.plan) {
-      const revBridge = ["BC->BR", "BR->MR_MAINT", "MR_MAINT->MR_DOCK"];
-      const fwdBridge = ["MR_DOCK->MR_MAINT", "MR_MAINT->BR", "BR->BC"];
+      const revBridge = ["BC->BR", "BR->MR_MAINT", "MR_MAINT->MR_DOCK", "MR_DOCK->MF", "MF->stPack"];
+      const fwdBridge = ["stPack->MF", "MF->MR_DOCK", "MR_DOCK->MR_MAINT", "MR_MAINT->BR", "BR->BC"];
       if (!isOnCorridor(me, revBridge) && getDistToEdge(me, "BC->BR") <= 96) {
         for (let j = 0; j < fleet.length; j++) {
           if (j === index) continue;
           const o = fleet[j];
           if (!o.plan || o.alignElapsed >= 0 || (!o.enabled && !o.returning && !o.paused)) continue;
-          if (isOnCorridor(o, fwdBridge) || getDistToEdge(o, "MR_DOCK->MR_MAINT") <= 105) {
+          if (
+            isOnCorridor(o, fwdBridge) ||
+            getDistToEdge(o, "MR_DOCK->MR_MAINT", 260) <= 220 ||
+            Boolean(o.sidestepTarget)
+          ) {
             return o.route.name;
           }
         }
       }
-      if (!isOnCorridor(me, fwdBridge) && getDistToEdge(me, "MR_DOCK->MR_MAINT") <= 96) {
+      if (!isOnCorridor(me, fwdBridge) && getDistToEdge(me, "MR_DOCK->MR_MAINT", 180) <= 135) {
         for (let j = 0; j < fleet.length; j++) {
           if (j === index) continue;
           const o = fleet[j];
           if (!o.plan || o.alignElapsed >= 0 || (!o.enabled && !o.returning && !o.paused)) continue;
-          if (isOnCorridor(o, revBridge)) {
+          if (
+            !o.sidestepTarget &&
+            (isOnCorridor(o, revBridge) || getDistToEdge(o, "BC->BR") <= 40)
+          ) {
             return o.route.name;
           }
         }
@@ -681,6 +694,8 @@
       serviceRequested: false,
       serviceReturnBay: false,
       serviceSlot: null,
+      sidestepFor: null,
+      sidestepTarget: null,
       isRerouted: false,
       velocityScale: 0,
       enabled: false,
@@ -863,6 +878,17 @@
             if (revKey) map.set(revKey, (map.get(revKey) || 0) + CONGESTION_PENALTY);
           } else if (revKey) {
             map.set(revKey, (map.get(revKey) || 0) + CONGESTION_PENALTY * 0.75);
+          }
+        }
+        // Discourage entering head-on against an active Pass-2 east corridor traversal
+        if (hasObstacle && !other.serviceRequested && other.phase !== "service") {
+          for (let s = state.segIndex; s < other.plan.segments.length; s++) {
+            const pSeg = other.plan.segments[s];
+            const pk = pSeg && pSeg.fromNode && pSeg.toNode ? `${pSeg.fromNode}->${pSeg.toNode}` : "";
+            if (pk === "MR_DOCK->MF" || pk === "MF->stPack" || pk === "BC->BR" || pk === "BR->MR_MAINT" || pk === "MR_MAINT->MR_DOCK") {
+              const opp = `${pSeg.toNode}->${pSeg.fromNode}`;
+              map.set(opp, (map.get(opp) || 0) + CONGESTION_PENALTY * 3);
+            }
           }
         }
       }
@@ -1213,6 +1239,38 @@
           continue;
         }
 
+        if (
+          agv.sidestepTarget &&
+          agv.currentNode === "MAINT_J1" &&
+          agv.plan &&
+          agv.plan.dist >= agv.plan.total - 0.5
+        ) {
+          const pIdx = fleet.findIndex((o) => o.route.name === agv.sidestepFor);
+          const passer = pIdx !== -1 ? fleet[pIdx] : null;
+          const pPos = pIdx !== -1 ? positions[pIdx] : null;
+          const passerStillOnPinch =
+            passer &&
+            pPos &&
+            isAgvMoving(passer) &&
+            passer.phase !== "service" &&
+            Math.abs(pPos.x - 886) <= 45 &&
+            pPos.y >= 240 &&
+            pPos.y <= 496;
+          if (passerStillOnPinch) {
+            agv.phase = "waiting";
+            agv.blockedBy = agv.sidestepFor;
+            continue;
+          }
+          const resumeTarget = agv.sidestepTarget;
+          agv.sidestepTarget = null;
+          agv.sidestepFor = null;
+          agv.phase = "driving";
+          agv.blockedBy = null;
+          agv.waitElapsed = 0;
+          assignPlan(agv, resumeTarget, { recordSavings: false });
+          continue;
+        }
+
         if (!agv.plan) {
           planCurrentTarget(agv, { recordSavings: true });
           if (!agv.plan) {
@@ -1244,21 +1302,22 @@
             const st = getPlanStateAt(agv.plan, agv.plan.dist);
             const blockerAgv = fleet.find((o) => o.route.name === blocker);
             const mutualBlock = blockerAgv && blockerAgv.blockedBy === route.name;
-            if (
-              mutualBlock &&
-              st.seg &&
-              st.seg.fromNode &&
-              st.seg.toNode &&
-              (!agv.cargo && blockerAgv.cargo || agv.isRerouted && !blockerAgv.isRerouted || agv.index > blockerAgv.index)
-            ) {
-              const escBlocked = new Set(getBlockedKeySet() || []);
-              escBlocked.add(`${st.seg.fromNode}->${st.seg.toNode}`);
-              escBlocked.add(`${st.seg.toNode}->${st.seg.fromNode}`);
-              const esc = findShortestPath(st.seg.fromNode, agv.plan.targetInfo.nodeId, {
-                ownerIndex: agv.index,
-                blockedKeys: escBlocked,
-                congestionMap: buildCongestionMap(agv.index),
-              });
+            if (mutualBlock && st.seg && st.seg.fromNode && st.seg.toNode) {
+              const findBackoutEsc = (unit, uSt) => {
+                if (!uSt || !uSt.seg || !uSt.seg.fromNode || !uSt.seg.toNode) return null;
+                const escBlocked = new Set(getBlockedKeySet() || []);
+                escBlocked.add(`${uSt.seg.fromNode}->${uSt.seg.toNode}`);
+                escBlocked.add(`${uSt.seg.toNode}->${uSt.seg.fromNode}`);
+                return findShortestPath(uSt.seg.fromNode, unit.plan.targetInfo.nodeId, {
+                  ownerIndex: unit.index,
+                  blockedKeys: escBlocked,
+                  congestionMap: buildCongestionMap(unit.index),
+                });
+              };
+              const leader = isMutualEscapeLeader(agv, blockerAgv);
+              const blockerSt = blockerAgv.plan ? getPlanStateAt(blockerAgv.plan, blockerAgv.plan.dist) : null;
+              const partnerHasNoEsc = blockerSt && !findBackoutEsc(blockerAgv, blockerSt);
+              const esc = leader || partnerHasNoEsc ? findBackoutEsc(agv, st) : null;
               if (esc) {
                 const backKey = `${st.seg.toNode}->${st.seg.fromNode}`;
                 const wps = [[st.x, st.y, st.seg.track, st.seg.toNode, st.seg.fromNode, backKey]];
@@ -1282,6 +1341,46 @@
                 agv.isRerouted = true;
                 rerouteCount++;
                 addLog(`${route.name} mundur mengalihkan rute dari ${blocker}`);
+                continue;
+              }
+              const eastPinch = ["MR_MAINT->MR_DOCK", "MR_DOCK->MR_MAINT", "BR->MR_MAINT", "MR_MAINT->BR"];
+              const bIdx = fleet.indexOf(blockerAgv);
+              const bPos = bIdx !== -1 ? positions[bIdx] : null;
+              const aisleBusy = fleet.some(
+                (o, idx) => idx !== i && o.phase !== "service" && isInsideMaintBay(positions[idx]) && positions[idx].y < 455,
+              );
+              const mr = GRAPH_NODES.MR_MAINT;
+              const myApronDist = Math.hypot(st.x - mr.x, st.y - mr.y);
+              const otherApronDist = bPos ? Math.hypot(bPos.x - mr.x, bPos.y - mr.y) : Infinity;
+              const canClaimSidestep = myApronDist < otherApronDist - 2 || (Math.abs(myApronDist - otherApronDist) <= 2 && leader);
+              if (
+                eastPinch.includes(getSegKey(st.seg)) &&
+                !agv.serviceRequested &&
+                !agv.sidestepTarget &&
+                !aisleBusy &&
+                canClaimSidestep
+              ) {
+                const origTarget = agv.plan.targetInfo;
+                const j1 = GRAPH_NODES.MAINT_J1;
+                const wps = [[st.x, st.y, "Parkir Maintenance", "MR_MAINT", "MAINT_J1", "MAINT_BAY"]];
+                if (myApronDist > 2) {
+                  wps[0] = [st.x, st.y, st.seg.track, st.seg.fromNode, "MR_MAINT", null];
+                  wps.push([mr.x, mr.y, "Parkir Maintenance", "MR_MAINT", "MAINT_J1", "MAINT_BAY"]);
+                }
+                wps.push([j1.x, j1.y, "Parkir Maintenance", "MAINT_J1", null, null]);
+                agv.sidestepFor = blockerAgv.route.name;
+                agv.sidestepTarget = origTarget;
+                agv.plan = {
+                  ...buildSegments(wps),
+                  dist: 0,
+                  targetInfo: { nodeId: "MAINT_J1", stationId: null, stationName: origTarget.stationName, dockSide: 1, kind: "sidestep" },
+                  edgeKeys: ["MAINT_BAY"],
+                  usedReverse: true,
+                  planCost: 120,
+                };
+                agv.isRerouted = true;
+                rerouteCount++;
+                addLog(`${route.name} menepi ke apron Maintenance memberi jalan ${blocker}`);
                 continue;
               }
             }
@@ -1359,6 +1458,9 @@
           if (arrived.kind === "bay") {
             agv.serviceSlot = null;
             agv.alignElapsed = 0;
+          } else if (arrived.kind === "sidestep") {
+            agv.phase = "waiting";
+            agv.blockedBy = agv.sidestepFor;
           } else if (arrived.kind === "service") {
             agv.phase = "service";
             agv.serviceSlot = arrived.nodeId;
@@ -1778,6 +1880,8 @@
         agv.serviceRequested = false;
         agv.serviceReturnBay = false;
         agv.serviceSlot = null;
+        agv.sidestepFor = null;
+        agv.sidestepTarget = null;
         agv.phase = "driving";
         agv.dwellElapsed = 0;
         agv.activeStationId = null;
@@ -1860,6 +1964,8 @@
           (!agv.enabled && !agv.paused) || agv.returning || agv.phase === "charging";
         agv.serviceReturnBay = wasIdleOrReturning;
         agv.serviceRequested = true;
+        agv.sidestepFor = null;
+        agv.sidestepTarget = null;
         agv.paused = false;
         agv.autoCharging = false;
         agv.returning = false;
