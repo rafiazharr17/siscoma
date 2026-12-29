@@ -12,12 +12,19 @@
   const TURN_SLOW_FACTOR = 0.62;
   const REVERSE_PENALTY = 4.5;
   const CONGESTION_PENALTY = 340;
-  const REROUTE_WAIT_SEC = 1.8;
+  const REROUTE_WAIT_SEC = 1.1;
   const PX_TO_METERS = 0.05;
-  const LOOKAHEAD_STEPS = [24, 48, 72, 92];
-  const HARD_STOP_DIST = 72;
-  const PROBE_CONFLICT_DIST = 66;
-  const OBSTACLE_POS = { x: 796, y: 56, name: "Halangan" };
+  const LOOKAHEAD_STEPS = [22, 44, 66, 86];
+  const HARD_STOP_DIST = 64;
+  const PROBE_CONFLICT_DIST = 48;
+  const CHASSIS_CLEAR_DIST = 40;
+  const OBSTACLE_NAME = "Halangan";
+  const OBSTACLE_HIT_RADIUS = 22;
+  const OBSTACLE_MIN_SPACING = 28;
+  const OBSTACLE_AGV_CLEAR = 40;
+  const TRACK_SNAP_RADIUS = 36;
+  const DEADLOCK_WAIT_SEC = 1.05;
+  const CORRIDOR_GATE_DIST = 100;
   const MAINT_SLOTS = ["maintSlot1", "maintSlot2", "maintSlot3"];
   const MAINT_BAY_BOUNDS = { minX: 902, maxX: 1265, minY: 386, maxY: 515 };
   const STATION_CENTERS = {
@@ -52,9 +59,11 @@
     return dot > 0 ? 1 : -1;
   }
 
-  const colorQuery = window.matchMedia
-    ? window.matchMedia("(prefers-color-scheme: dark)")
-    : null;
+  const hasDOM = typeof window !== "undefined" && typeof document !== "undefined";
+  const colorQuery =
+    hasDOM && window.matchMedia
+      ? window.matchMedia("(prefers-color-scheme: dark)")
+      : null;
 
   function readStoredTheme() {
     try {
@@ -98,8 +107,8 @@
   }
 
   // Apply before body parses so initial paint never flashes the wrong theme.
-  let currentTheme = readStoredTheme() || getSystemTheme();
-  applyTheme(currentTheme);
+  let currentTheme = hasDOM ? readStoredTheme() || getSystemTheme() : "light";
+  if (hasDOM) applyTheme(currentTheme);
 
   function formatClock(totalSeconds) {
     const whole = Math.floor(Math.max(0, totalSeconds));
@@ -216,9 +225,43 @@
     );
   }
 
+  function getEdgePairKey(u, v) {
+    if (!u || !v) return "";
+    return u < v ? `${u}|${v}` : `${v}|${u}`;
+  }
+
+  function clamp01(val) {
+    return Math.max(0, Math.min(1, val));
+  }
+
+  function getProgressAlongEdge(u, v, x, y) {
+    const a = GRAPH_NODES[u];
+    const b = GRAPH_NODES[v];
+    if (!a || !b) return 0;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 0) return 0;
+    return clamp01(((x - a.x) * dx + (y - a.y) * dy) / lenSq);
+  }
+
+  function isSegmentRangeClear(u, v, tStart, tEnd, obstacles) {
+    if (!obstacles || obstacles.length === 0 || !u || !v) return true;
+    const pairKey = getEdgePairKey(u, v);
+    const lo = Math.min(tStart, tEnd) - 0.002;
+    const hi = Math.max(tStart, tEnd) + 0.002;
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i];
+      if (obs.edgePairKey !== pairKey) continue;
+      const tDir = obs.u === u ? obs.t : 1 - obs.t;
+      if (tDir >= lo && tDir <= hi) return false;
+    }
+    return true;
+  }
+
   function isClosingInOn(mePos, meProbes, otherPos) {
     const d0 = Math.hypot(otherPos.x - mePos.x, otherPos.y - mePos.y);
-    if (d0 > 165) return false;
+    if (d0 > 155) return false;
     let minProbe = Infinity;
     let firstStep = Infinity;
     for (let k = 0; k < meProbes.length; k++) {
@@ -281,13 +324,25 @@
       return true;
     }
 
-    const myForwardProj = posI.ux * dx + posI.uy * dy;
-    const otherForwardProj = posJ.ux * -dx + posJ.uy * -dy;
+    // Avoid false-positive triggers between separate parallel lanes (e.g. bay2 vs ML_MID at 46px).
     const headingDot = posI.ux * posJ.ux + posI.uy * posJ.uy;
     const lateralDist = Math.abs(posI.ux * dy - posI.uy * dx);
+    const sameSegment =
+      posI.seg &&
+      posJ.seg &&
+      posI.seg.fromNode &&
+      posJ.seg.fromNode &&
+      getEdgePairKey(posI.seg.fromNode, posI.seg.toNode) ===
+        getEdgePairKey(posJ.seg.fromNode, posJ.seg.toNode);
+    if (!sameSegment && Math.abs(headingDot) > 0.88 && lateralDist >= 34 && d0 >= CHASSIS_CLEAR_DIST) {
+      return false;
+    }
+
+    const myForwardProj = posI.ux * dx + posI.uy * dy;
+    const otherForwardProj = posJ.ux * -dx + posJ.uy * -dy;
 
     // Never drive into an oncoming vehicle in a single-lane corridor.
-    if (headingDot < -0.45 && lateralDist < 34 && myForwardProj > 0 && d0 < HARD_STOP_DIST + 16) {
+    if (headingDot < -0.45 && lateralDist < 32 && myForwardProj > 0 && d0 < HARD_STOP_DIST + 16) {
       return true;
     }
 
@@ -312,48 +367,97 @@
     return i > j;
   }
 
-  function findBlockingVehicle(index, fleet, positions, probeList, hasObstacle) {
+  function findBlockingVehicle(index, fleet, positions, probeList, obstacles = [], corridorContext = null) {
     const me = fleet[index];
     const posI = positions[index];
     const probesI = probeList[index];
-    if (hasObstacle && me.plan && posI.x > 140) {
-      const forwardProj =
-        posI.ux * (OBSTACLE_POS.x - posI.x) + posI.uy * (OBSTACLE_POS.y - posI.y);
-      if (forwardProj >= -8 && isClosingInOn(posI, probesI, OBSTACLE_POS)) {
-        return OBSTACLE_POS.name;
+    const listObs = Array.isArray(obstacles) ? obstacles : [];
+
+    if (me.plan && listObs.length > 0 && me.plan.segments.length > 0) {
+      const curState = getPlanStateAt(me.plan, me.plan.dist);
+      let traversed = 0;
+      const startSegOffset =
+        me.plan.dist -
+        me.plan.segments
+          .slice(0, curState.segIndex)
+          .reduce((a, s) => a + s.length, 0);
+
+      for (let sIdx = curState.segIndex; sIdx < me.plan.segments.length; sIdx++) {
+        const seg = me.plan.segments[sIdx];
+        const segPair =
+          seg.fromNode && seg.toNode ? getEdgePairKey(seg.fromNode, seg.toNode) : "";
+        const segStartDist = sIdx === curState.segIndex ? startSegOffset : 0;
+        const segRemain = Math.max(0, seg.length - segStartDist);
+
+        if (segPair) {
+          for (let k = 0; k < listObs.length; k++) {
+            const obs = listObs[k];
+            if (obs.edgePairKey !== segPair) continue;
+            // For current segment, verify obstacle lies ahead of current position along seg
+            if (sIdx === curState.segIndex) {
+              const segDx = seg.b[0] - seg.a[0];
+              const segDy = seg.b[1] - seg.a[1];
+              const segLenSq = segDx * segDx + segDy * segDy;
+              const obsProj =
+                segLenSq > 0
+                  ? ((obs.x - seg.a[0]) * segDx + (obs.y - seg.a[1]) * segDy) / Math.sqrt(segLenSq)
+                  : 0;
+              const distAlong = obsProj - segStartDist;
+              if (distAlong >= -6 && distAlong <= HARD_STOP_DIST) {
+                return OBSTACLE_NAME;
+              }
+            } else {
+              const distToObsOnSeg =
+                traversed + Math.hypot(obs.x - seg.a[0], obs.y - seg.a[1]);
+              if (distToObsOnSeg <= HARD_STOP_DIST + 12) {
+                return OBSTACLE_NAME;
+              }
+            }
+          }
+        }
+        traversed += segRemain;
+        if (traversed > HARD_STOP_DIST + 20) break;
       }
     }
 
-    // Single-lane bridge gate on BC <-> BR <-> MR_MAINT <-> MR_DOCK for Pass-2 detours
-    if (me.plan) {
-      const revBridge = ["BC->BR", "BR->MR_MAINT", "MR_MAINT->MR_DOCK", "MR_DOCK->MF", "MF->stPack"];
-      const fwdBridge = ["stPack->MF", "MF->MR_DOCK", "MR_DOCK->MR_MAINT", "MR_MAINT->BR", "BR->BC"];
-      if (!isOnCorridor(me, revBridge) && getDistToEdge(me, "BC->BR") <= 96) {
-        for (let j = 0; j < fleet.length; j++) {
-          if (j === index) continue;
-          const o = fleet[j];
-          if (!o.plan || o.alignElapsed >= 0 || (!o.enabled && !o.returning && !o.paused)) continue;
-          if (
-            isOnCorridor(o, fwdBridge) ||
-            getDistToEdge(o, "MR_DOCK->MR_MAINT", 260) <= 220 ||
-            Boolean(o.sidestepTarget)
-          ) {
-            return o.route.name;
+    // Dynamic single-lane corridor pre-entry reservation across the whole graph
+    if (me.plan && corridorContext && me.phase !== "patrol") {
+      const curState = getPlanStateAt(me.plan, me.plan.dist);
+      const curSegKey = getSegKey(curState.seg);
+      const curCorr = corridorContext.byDirectedEdge.get(curSegKey);
+      let scanDist = Math.max(
+        0,
+        curState.seg.length -
+          (me.plan.dist -
+            me.plan.segments
+              .slice(0, curState.segIndex)
+              .reduce((a, s) => a + s.length, 0)),
+      );
+      for (let s = curState.segIndex + 1; s < me.plan.segments.length && scanDist <= CORRIDOR_GATE_DIST; s++) {
+        const seg = me.plan.segments[s];
+        const segKey = getSegKey(seg);
+        const nextCorr = corridorContext.byDirectedEdge.get(segKey);
+        if (nextCorr && (!curCorr || curCorr.id !== nextCorr.id)) {
+          const isReverseInCorr = nextCorr.dirOfEdge.get(segKey) !== 1;
+          for (let j = 0; j < fleet.length; j++) {
+            if (j === index) continue;
+            const o = fleet[j];
+            if (!o.plan || o.alignElapsed >= 0 || (!o.enabled && !o.returning && !o.paused)) continue;
+            if (o.phase === "service") continue;
+            const oState = getPlanStateAt(o.plan, o.plan.dist);
+            const oKey = getSegKey(oState.seg);
+            const oCorr = corridorContext.byDirectedEdge.get(oKey);
+            if (!oCorr || oCorr.id !== nextCorr.id) continue;
+            const oDir = oCorr.dirOfEdge.get(oKey);
+            const myDir = isReverseInCorr ? -1 : 1;
+            // Yield outside the corridor if partner travels opposite OR corridor is a dead-end stub
+            if (oDir !== myDir || nextCorr.isDeadEnd) {
+              return o.route.name;
+            }
           }
+          break;
         }
-      }
-      if (!isOnCorridor(me, fwdBridge) && getDistToEdge(me, "MR_DOCK->MR_MAINT", 180) <= 135) {
-        for (let j = 0; j < fleet.length; j++) {
-          if (j === index) continue;
-          const o = fleet[j];
-          if (!o.plan || o.alignElapsed >= 0 || (!o.enabled && !o.returning && !o.paused)) continue;
-          if (
-            !o.sidestepTarget &&
-            (isOnCorridor(o, revBridge) || getDistToEdge(o, "BC->BR") <= 40)
-          ) {
-            return o.route.name;
-          }
-        }
+        scanDist += seg.length;
       }
     }
 
@@ -451,6 +555,7 @@
       const a = GRAPH_NODES[from];
       const b = GRAPH_NODES[to];
       const length = Math.hypot(b.x - a.x, b.y - a.y);
+      const pairKey = getEdgePairKey(from, to);
       adj[from].push({
         from,
         to,
@@ -459,6 +564,7 @@
         reverse,
         ownerIndex,
         edgeKey: edgeKey || `${from}->${to}`,
+        pairKey,
         maintOnly,
       });
     }
@@ -477,7 +583,7 @@
     // Top Track (y=56, Right)
     addCorridor("TL", "stPickUp1", "Top Track");
     addCorridor("stPickUp1", "TC", "Top Track");
-    addCorridor("TC", "TR", "Center Track", { edgeKey: "OBS_TOP" });
+    addCorridor("TC", "TR", "Top Track");
     addCorridor("TR", "TF", "Top Track"); // Straight entry to Pack loop
 
     // Upper-Middle Track (y=166, Left)
@@ -508,11 +614,11 @@
     addCorridor("MC_TOP", "stLineAssy1", "Center Track");
     addCorridor("stLineAssy1", "TC", "Center Track");
 
-    // Right-Center Spine (x=886, Down; Store bays strictly one-way Southbound)
-    addDirected("TR", "stStore1", "Center Track", false);
-    addDirected("stStore1", "stStore2", "Center Track", false);
-    addDirected("stStore2", "stStore3", "Center Track", false);
-    addDirected("stStore3", "MR_DOCK", "Center Track", false);
+    // Right-Center Spine (x=886, Down; Northbound allowed as Pass-2 emergency reroute)
+    addCorridor("TR", "stStore1", "Center Track");
+    addCorridor("stStore1", "stStore2", "Center Track");
+    addCorridor("stStore2", "stStore3", "Center Track");
+    addCorridor("stStore3", "MR_DOCK", "Center Track");
     addCorridor("MR_DOCK", "MR_MAINT", "Center Track");
     addCorridor("MR_MAINT", "BR", "Center Track");
 
@@ -534,10 +640,214 @@
 
   const TRACK_GRAPH = buildTrackGraph();
 
+  const PLACEABLE_EDGES = (() => {
+    const seen = new Set();
+    const list = [];
+    for (const u of Object.keys(TRACK_GRAPH)) {
+      for (const edge of TRACK_GRAPH[u]) {
+        if (edge.reverse || seen.has(edge.pairKey)) continue;
+        seen.add(edge.pairKey);
+        const a = GRAPH_NODES[edge.from];
+        const b = GRAPH_NODES[edge.to];
+        list.push({
+          u: edge.from,
+          v: edge.to,
+          pairKey: edge.pairKey,
+          ax: a.x,
+          ay: a.y,
+          bx: b.x,
+          by: b.y,
+          length: edge.length,
+          track: edge.track,
+          maintOnly: edge.maintOnly,
+          ownerIndex: edge.ownerIndex,
+        });
+      }
+    }
+    return list;
+  })();
+
+  function snapPointToTrack(x, y, opts = {}) {
+    const {
+      obstacles = [],
+      fleet = [],
+      sampleFn = sampleAgv,
+      maxDist = TRACK_SNAP_RADIUS,
+      ignoreExistingHit = false,
+    } = opts;
+
+    if (!ignoreExistingHit && obstacles.length > 0) {
+      let bestObs = null;
+      let bestObsDist = OBSTACLE_HIT_RADIUS;
+      for (let i = 0; i < obstacles.length; i++) {
+        const d = Math.hypot(x - obstacles[i].x, y - obstacles[i].y);
+        if (d <= bestObsDist) {
+          bestObsDist = d;
+          bestObs = obstacles[i];
+        }
+      }
+      if (bestObs) {
+        return {
+          valid: true,
+          existingObstacle: bestObs,
+          x: bestObs.x,
+          y: bestObs.y,
+          u: bestObs.u,
+          v: bestObs.v,
+          pairKey: bestObs.edgePairKey,
+          t: bestObs.t,
+          track: bestObs.track,
+          dist: bestObsDist,
+        };
+      }
+    }
+
+    let bestEdge = null;
+    let bestT = 0.5;
+    let bestPx = x;
+    let bestPy = y;
+    let bestDist = Infinity;
+
+    for (let i = 0; i < PLACEABLE_EDGES.length; i++) {
+      const e = PLACEABLE_EDGES[i];
+      const dx = e.bx - e.ax;
+      const dy = e.by - e.ay;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq <= 0) continue;
+      const rawT = ((x - e.ax) * dx + (y - e.ay) * dy) / lenSq;
+      const marginPx = Math.min(20, e.length * 0.25);
+      const minT = marginPx / e.length;
+      const t = Math.max(minT, Math.min(1 - minT, rawT));
+      const px = e.ax + dx * t;
+      const py = e.ay + dy * t;
+      const dist = Math.hypot(x - px, y - py);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestEdge = e;
+        bestT = t;
+        bestPx = px;
+        bestPy = py;
+      }
+    }
+
+    if (!bestEdge || bestDist > maxDist) {
+      return { valid: false, reason: "Klik pada jalur rel untuk menaruh halangan" };
+    }
+
+    const sx = Math.round(bestPx);
+    const sy = Math.round(bestPy);
+
+    for (let i = 0; i < fleet.length; i++) {
+      const agv = fleet[i];
+      const pos = sampleFn(agv, 0);
+      if (Math.hypot(sx - pos.x, sy - pos.y) < OBSTACLE_AGV_CLEAR) {
+        return {
+          valid: false,
+          overlapsAgv: true,
+          blockerName: agv.route.name,
+          x: sx,
+          y: sy,
+          u: bestEdge.u,
+          v: bestEdge.v,
+          pairKey: bestEdge.pairKey,
+          t: bestT,
+          track: bestEdge.track,
+          reason: `Tidak dapat menaruh halangan di atas bodi ${agv.route.name}`,
+        };
+      }
+    }
+
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i];
+      if (Math.hypot(sx - obs.x, sy - obs.y) < OBSTACLE_MIN_SPACING) {
+        return {
+          valid: false,
+          tooClose: true,
+          existingObstacle: obs,
+          x: sx,
+          y: sy,
+          u: bestEdge.u,
+          v: bestEdge.v,
+          pairKey: bestEdge.pairKey,
+          t: bestT,
+          track: bestEdge.track,
+          reason: "Terlalu dekat dengan halangan yang sudah ada",
+        };
+      }
+    }
+
+    return {
+      valid: true,
+      x: sx,
+      y: sy,
+      u: bestEdge.u,
+      v: bestEdge.v,
+      pairKey: bestEdge.pairKey,
+      t: bestT,
+      track: bestEdge.track,
+      dist: bestDist,
+    };
+  }
+
+  function buildDynamicCorridors(blockedEdgePairs) {
+    const blocked = blockedEdgePairs || new Set();
+    const undir = {};
+    for (const id of Object.keys(GRAPH_NODES)) undir[id] = new Set();
+    for (const e of PLACEABLE_EDGES) {
+      if (e.maintOnly || e.ownerIndex !== null || blocked.has(e.pairKey)) continue;
+      undir[e.u].add(e.v);
+      undir[e.v].add(e.u);
+    }
+
+    const byDirectedEdge = new Map();
+    const visitedPairs = new Set();
+    let nextId = 1;
+
+    for (const u of Object.keys(undir)) {
+      if (undir[u].size === 2) continue;
+      for (const v of undir[u]) {
+        const startPair = getEdgePairKey(u, v);
+        if (visitedPairs.has(startPair)) continue;
+        const nodes = [u, v];
+        visitedPairs.add(startPair);
+        let prev = u;
+        let curr = v;
+        while (undir[curr].size === 2) {
+          const neighbors = [...undir[curr]];
+          const next = neighbors[0] === prev ? neighbors[1] : neighbors[0];
+          if (!next) break;
+          const pair = getEdgePairKey(curr, next);
+          if (visitedPairs.has(pair)) break;
+          visitedPairs.add(pair);
+          nodes.push(next);
+          prev = curr;
+          curr = next;
+        }
+        const isDeadEnd = undir[u].size <= 1 || undir[curr].size <= 1;
+        const dirOfEdge = new Map();
+        for (let k = 0; k < nodes.length - 1; k++) {
+          dirOfEdge.set(`${nodes[k]}->${nodes[k + 1]}`, 1);
+          dirOfEdge.set(`${nodes[k + 1]}->${nodes[k]}`, -1);
+        }
+        const corr = {
+          id: nextId++,
+          nodes,
+          isDeadEnd,
+          dirOfEdge,
+        };
+        for (const edgeKey of dirOfEdge.keys()) {
+          byDirectedEdge.set(edgeKey, corr);
+        }
+      }
+    }
+    return { byDirectedEdge };
+  }
+
   function runDijkstra(startNode, targetNode, opts) {
     const {
       ownerIndex,
       blockedKeys,
+      blockedEdgePairs,
       blockedNodes,
       congestionMap,
       allowReverse,
@@ -570,6 +880,7 @@
         const edge = list[i];
         if (edge.ownerIndex !== null && edge.ownerIndex !== ownerIndex) continue;
         if (edge.maintOnly && !allowMaint) continue;
+        if (blockedEdgePairs && blockedEdgePairs.has(edge.pairKey)) continue;
         if (blockedKeys && blockedKeys.has(edge.edgeKey)) continue;
         if (blockedNodes && blockedNodes.has(edge.to)) continue;
         if (edge.reverse && !allowReverse) continue;
@@ -611,7 +922,7 @@
     };
   }
 
-  function findShortestPath(startNode, targetNode, opts) {
+  function findShortestPath(startNode, targetNode, opts = {}) {
     const pass1 = runDijkstra(startNode, targetNode, { ...opts, allowReverse: false });
     if (pass1) return pass1;
     return runDijkstra(startNode, targetNode, { ...opts, allowReverse: true });
@@ -696,6 +1007,9 @@
       serviceSlot: null,
       sidestepFor: null,
       sidestepTarget: null,
+      sidestepWaitElapsed: 0,
+      patrolActive: false,
+      targetBlockedKey: null,
       isRerouted: false,
       velocityScale: 0,
       enabled: false,
@@ -714,62 +1028,52 @@
     }));
   }
 
-  function initApp() {
-    const $ = (id) => document.getElementById(id);
+  const FALLBACK_STOPS = [
+    { nodeId: "stPickUp1", stationId: "stPickUp1", stationName: "Pick Up 1", dockSide: 1 },
+    { nodeId: "stMid", stationId: "stPaintStore", stationName: "Paint Store", dockSide: -1 },
+    { nodeId: "stMid", stationId: "stPickUp2", stationName: "Pick Up 2", dockSide: 1 },
+    { nodeId: "stPickUp3", stationId: "stPickUp3", stationName: "Pick Up 3", dockSide: -1 },
+    { nodeId: "stLineAssy1", stationId: "stLineAssy1", stationName: "Line Assy", dockSide: 1 },
+    { nodeId: "stPartStore", stationId: "stPartStore", stationName: "Line Assy (Part Store)", dockSide: 1 },
+    { nodeId: "stLineAssy3", stationId: "stLineAssy3", stationName: "Line Assy", dockSide: 1 },
+    { nodeId: "stStore1", stationId: "stStore1", stationName: "Store 1", dockSide: -1 },
+    { nodeId: "stStore2", stationId: "stStore2", stationName: "Store 2", dockSide: -1 },
+    { nodeId: "stStore3", stationId: "stStore3", stationName: "Store 3", dockSide: -1 },
+    { nodeId: "stPack", stationId: "stPack", stationName: "Pack", dockSide: -1 },
+  ];
 
-    syncThemeControls(currentTheme);
+  const DROPOFF_FALLBACKS = [
+    { nodeId: "stStore1", stationId: "stStore1", stationName: "Store 1", dockSide: -1 },
+    { nodeId: "stStore2", stationId: "stStore2", stationName: "Store 2", dockSide: -1 },
+    { nodeId: "stStore3", stationId: "stStore3", stationName: "Store 3", dockSide: -1 },
+    { nodeId: "stPack", stationId: "stPack", stationName: "Pack", dockSide: -1 },
+    { nodeId: "stPartStore", stationId: "stPartStore", stationName: "Line Assy (Part Store)", dockSide: 1 },
+    { nodeId: "stLineAssy1", stationId: "stLineAssy1", stationName: "Line Assy", dockSide: 1 },
+    { nodeId: "stLineAssy3", stationId: "stLineAssy3", stationName: "Line Assy", dockSide: 1 },
+  ];
 
-    const toggleBtn = $("themeToggle");
-    if (toggleBtn) {
-      toggleBtn.addEventListener("click", () => {
-        currentTheme = currentTheme === "dark" ? "light" : "dark";
-        writeStoredTheme(currentTheme);
-        applyTheme(currentTheme);
-      });
-    }
-
-    if (colorQuery) {
-      const handleSystemChange = (event) => {
-        if (readStoredTheme()) return;
-        currentTheme = event.matches ? "dark" : "light";
-        applyTheme(currentTheme);
-      };
-      if (colorQuery.addEventListener) {
-        colorQuery.addEventListener("change", handleSystemChange);
-      } else if (colorQuery.addListener) {
-        colorQuery.addListener(handleSystemChange);
-      }
-    }
-
-    const stationIds = [
-      "stPickUp1",
-      "stPaintStore",
-      "stPickUp2",
-      "stPickUp3",
-      "stLineAssy1",
-      "stPartStore",
-      "stLineAssy3",
-      "stMaintenance",
-      "stMaintenanceYard",
-      "stStore1",
-      "stStore2",
-      "stStore3",
-      "stPack",
-    ];
+  function createSimulationEngine(options = {}) {
+    const emitLog = typeof options.onLog === "function" ? options.onLog : () => {};
 
     let fleet = createInitialFleet(AGV_ROUTES);
-    let last = 0;
+    let obstacles = [];
+    let nextObstacleId = 1;
+    let blockedPairSet = new Set();
+    let corridorContext = buildDynamicCorridors(blockedPairSet);
+
     let elapsed = 0;
     let speed = 60;
-    let raf = 0;
-    let filter = "all";
-    let hasObstacle = false;
     let estopActive = false;
     let alarmCount = 0;
     let totalTrips = 0;
     let cycleSumSec = 0;
     let savedMeters = 0;
     let rerouteCount = 0;
+
+    function rebuildTopologyCache() {
+      blockedPairSet = new Set(obstacles.map((o) => o.edgePairKey));
+      corridorContext = buildDynamicCorridors(blockedPairSet);
+    }
 
     function isAgvMoving(agv) {
       return (
@@ -795,6 +1099,10 @@
     function getCurrentMission(agv) {
       const list = agv.route.missions;
       return list[agv.missionIndex % list.length];
+    }
+
+    function getDwellDuration() {
+      return Math.min(3.4, Math.max(1.0, (BASE_DWELL_SEC * 60) / speed));
     }
 
     function getOccupiedMaintNodes(selfIndex) {
@@ -880,14 +1188,16 @@
             map.set(revKey, (map.get(revKey) || 0) + CONGESTION_PENALTY * 0.75);
           }
         }
-        // Discourage entering head-on against an active Pass-2 east corridor traversal
-        if (hasObstacle && !other.serviceRequested && other.phase !== "service") {
+        // Discourage head-on entry into any single-lane corridor currently traversed by another AGV
+        if (!other.serviceRequested && other.phase !== "service") {
           for (let s = state.segIndex; s < other.plan.segments.length; s++) {
             const pSeg = other.plan.segments[s];
-            const pk = pSeg && pSeg.fromNode && pSeg.toNode ? `${pSeg.fromNode}->${pSeg.toNode}` : "";
-            if (pk === "MR_DOCK->MF" || pk === "MF->stPack" || pk === "BC->BR" || pk === "BR->MR_MAINT" || pk === "MR_MAINT->MR_DOCK") {
+            const pk = getSegKey(pSeg);
+            if (!pk) continue;
+            const corr = corridorContext.byDirectedEdge.get(pk);
+            if (corr) {
               const opp = `${pSeg.toNode}->${pSeg.fromNode}`;
-              map.set(opp, (map.get(opp) || 0) + CONGESTION_PENALTY * 3);
+              map.set(opp, (map.get(opp) || 0) + CONGESTION_PENALTY * 2.5);
             }
           }
         }
@@ -895,15 +1205,12 @@
       return map;
     }
 
-    function getBlockedKeySet() {
-      return hasObstacle ? new Set(["OBS_TOP"]) : null;
-    }
-
     function computeBaselineDist(agv, fromNode, toNode) {
       if (fromNode === toNode) return 0;
       const simple = runDijkstra(fromNode, toNode, {
         ownerIndex: agv.index,
         blockedKeys: null,
+        blockedEdgePairs: null,
         congestionMap: null,
         allowReverse: false,
       });
@@ -913,7 +1220,6 @@
         toNode === "stPickUp1" &&
         simple
       ) {
-        // Legacy AGV-1 loop forced empty Pack subloop (+1060px) before reaching BR
         return simple.dist + 1060;
       }
       if (agv.index >= 1 && agv.missionIndex === 1 && fromNode === "stPartStore") {
@@ -922,87 +1228,19 @@
       return simple ? simple.dist : 0;
     }
 
-    function assignPlan(agv, targetInfo, opts = {}) {
-      const { recordSavings = true, logReroute = false } = opts;
-      let targetNode = targetInfo.nodeId;
-      const congestionMap = buildCongestionMap(agv.index);
-      const blockedKeys = getBlockedKeySet();
-
-      let startWaypoints = [];
-      let searchStartNode = agv.currentNode;
-      let prefixDist = 0;
-
-      if (agv.plan && agv.plan.segments.length > 0 && agv.plan.dist < agv.plan.total - 0.5) {
-        const curState = getPlanStateAt(agv.plan, agv.plan.dist);
-        const curSeg = curState.seg;
-        // Direct bay turnaround if still inside own parking spur returning to bay
-        if (
-          curSeg.edgeKey === "BAY_SPUR" &&
-          curSeg.fromNode === agv.route.bayNode &&
-          targetNode === agv.route.bayNode
-        ) {
-          const bay = GRAPH_NODES[agv.route.bayNode];
-          const wps = [
-            [curState.x, curState.y, bay.label, curSeg.toNode, agv.route.bayNode, "BAY_SPUR"],
-            [bay.x, bay.y, bay.label, agv.route.bayNode, agv.route.bayNode, "BAY_SPUR"],
-          ];
-          agv.plan = {
-            ...buildSegments(wps),
-            dist: 0,
-            targetInfo,
-            edgeKeys: ["BAY_SPUR"],
-            usedReverse: false,
-            planCost: Math.hypot(bay.x - curState.x, bay.y - curState.y),
-          };
-          agv.isRerouted = false;
-          return;
-        }
-        searchStartNode = curSeg.toNode || agv.currentNode;
-        prefixDist = Math.hypot(
-          curSeg.b[0] - curState.x,
-          curSeg.b[1] - curState.y,
-        );
-        if (prefixDist > 0.5) {
-          startWaypoints.push([
-            curState.x,
-            curState.y,
-            curSeg.track,
-            curSeg.fromNode,
-            curSeg.toNode,
-            curSeg.edgeKey,
-          ]);
-        }
-      }
-
-      if (targetInfo.kind === "service") {
-        targetNode = resolveMaintenanceSlot(agv);
-        agv.serviceSlot = targetNode;
-        targetInfo = { ...targetInfo, nodeId: targetNode };
-      }
-
-      const allowMaint =
-        targetInfo.kind === "service" ||
-        MAINT_SLOTS.includes(searchStartNode) ||
-        searchStartNode.startsWith("MAINT_J") ||
-        isInsideMaintBay(sampleAgv(agv, 0));
-
-      const result = findShortestPath(searchStartNode, targetNode, {
-        ownerIndex: agv.index,
-        blockedKeys,
-        congestionMap,
-        allowMaint,
-      });
-      if (!result) return;
-
-      const wps = [...startWaypoints];
+    function buildWaypointsFromPath(startWp, result, targetNode) {
+      const wps = [];
       const edgeKeys = [];
-      if (startWaypoints.length > 0 && startWaypoints[0][5]) {
-        edgeKeys.push(startWaypoints[0][5]);
+      if (startWp) {
+        wps.push(startWp);
+        if (startWp[5]) edgeKeys.push(startWp[5]);
       }
-
       if (result.edges.length === 0) {
-        const endPt = GRAPH_NODES[searchStartNode];
-        wps.push([endPt.x, endPt.y, endPt.label, searchStartNode, targetNode, null]);
+        const endPt = GRAPH_NODES[targetNode];
+        if (wps.length === 0) {
+          wps.push([endPt.x, endPt.y, endPt.label, targetNode, targetNode, null]);
+        }
+        wps.push([endPt.x, endPt.y, endPt.label, targetNode, null, null]);
       } else {
         for (let e = 0; e < result.edges.length; e++) {
           const edge = result.edges[e];
@@ -1013,15 +1251,197 @@
         const finalNode = GRAPH_NODES[targetNode];
         wps.push([finalNode.x, finalNode.y, finalNode.label, targetNode, null, null]);
       }
+      return { built: buildSegments(wps), edgeKeys };
+    }
 
-      const built = buildSegments(wps);
+    function getMidEdgeCandidates(agv, extraBlockedKeys = null, extraBlockedPairs = null) {
+      if (!agv.plan || agv.plan.segments.length === 0) {
+        return [{
+          node: agv.currentNode,
+          prefixDist: 0,
+          prefixPenalty: 0,
+          isTurnaround: false,
+          startWp: null,
+        }];
+      }
+      if (agv.plan.dist >= agv.plan.total - 0.5) {
+        const endState = getPlanStateAt(agv.plan, agv.plan.total);
+        const targetNodeId =
+          agv.plan.targetInfo &&
+          agv.plan.targetInfo.nodeId &&
+          GRAPH_NODES[agv.plan.targetInfo.nodeId] &&
+          Math.hypot(
+            endState.x - GRAPH_NODES[agv.plan.targetInfo.nodeId].x,
+            endState.y - GRAPH_NODES[agv.plan.targetInfo.nodeId].y,
+          ) <= 2
+            ? agv.plan.targetInfo.nodeId
+            : null;
+        if (targetNodeId) {
+          agv.currentNode = targetNodeId;
+          return [{
+            node: targetNodeId,
+            prefixDist: 0,
+            prefixPenalty: 0,
+            isTurnaround: false,
+            startWp: null,
+          }];
+        }
+      }
+      const curState = getPlanStateAt(agv.plan, agv.plan.dist);
+      const curSeg = curState.seg;
+      const fromNode = curSeg.fromNode;
+      const toNode = curSeg.toNode;
+
+      if (!fromNode || !toNode || fromNode === toNode) {
+        const fallbackNode = toNode || fromNode || agv.currentNode;
+        return [{
+          node: fallbackNode,
+          prefixDist: 0,
+          prefixPenalty: 0,
+          isTurnaround: false,
+          startWp: null,
+        }];
+      }
+
+      const candidates = [];
+      const s = getProgressAlongEdge(fromNode, toNode, curState.x, curState.y);
+      const pairKey = getEdgePairKey(fromNode, toNode);
+      const pairHardBlocked = extraBlockedPairs && extraBlockedPairs.has(pairKey);
+
+      const fwdClear =
+        !pairHardBlocked &&
+        !(extraBlockedKeys && extraBlockedKeys.has(`${fromNode}->${toNode}`)) &&
+        isSegmentRangeClear(fromNode, toNode, s, 1, obstacles);
+      if (fwdClear) {
+        const bPt = GRAPH_NODES[toNode];
+        const distToB = Math.hypot(bPt.x - curState.x, bPt.y - curState.y);
+        candidates.push({
+          node: toNode,
+          prefixDist: distToB,
+          prefixPenalty: distToB,
+          isTurnaround: false,
+          startWp:
+            distToB > 0.5
+              ? [curState.x, curState.y, curSeg.track, fromNode, toNode, `${fromNode}->${toNode}`]
+              : null,
+        });
+      }
+
+      const backClear =
+        !(extraBlockedKeys && extraBlockedKeys.has(`${toNode}->${fromNode}`)) &&
+        isSegmentRangeClear(fromNode, toNode, 0, s, obstacles);
+      if (backClear) {
+        const aPt = GRAPH_NODES[fromNode];
+        const distToA = Math.hypot(aPt.x - curState.x, aPt.y - curState.y);
+        candidates.push({
+          node: fromNode,
+          prefixDist: distToA,
+          prefixPenalty: distToA * REVERSE_PENALTY + 24,
+          isTurnaround: distToA > 2,
+          startWp:
+            distToA > 0.5
+              ? [curState.x, curState.y, curSeg.track, toNode, fromNode, `${toNode}->${fromNode}`]
+              : null,
+        });
+      }
+
+      return candidates;
+    }
+
+    function assignPlan(agv, targetInfo, opts = {}) {
+      const {
+        recordSavings = true,
+        logReroute = false,
+        extraBlockedKeys = null,
+        extraBlockedPairs = null,
+        blockedNodes = null,
+        preferTurnaround = false,
+      } = opts;
+      let targetNode = targetInfo.nodeId;
+      const congestionMap = buildCongestionMap(agv.index);
+
+      // Direct bay turnaround if inside own parking spur returning to bay and clear
+      if (agv.plan && agv.plan.segments.length > 0 && agv.plan.dist < agv.plan.total - 0.5) {
+        const curState = getPlanStateAt(agv.plan, agv.plan.dist);
+        const curSeg = curState.seg;
+        if (
+          curSeg.edgeKey === "BAY_SPUR" &&
+          curSeg.fromNode === agv.route.bayNode &&
+          targetNode === agv.route.bayNode
+        ) {
+          const s = getProgressAlongEdge(curSeg.fromNode, curSeg.toNode, curState.x, curState.y);
+          if (isSegmentRangeClear(curSeg.fromNode, curSeg.toNode, 0, s, obstacles)) {
+            const bay = GRAPH_NODES[agv.route.bayNode];
+            const wps = [
+              [curState.x, curState.y, bay.label, curSeg.toNode, agv.route.bayNode, "BAY_SPUR"],
+              [bay.x, bay.y, bay.label, agv.route.bayNode, agv.route.bayNode, "BAY_SPUR"],
+            ];
+            agv.plan = {
+              ...buildSegments(wps),
+              dist: 0,
+              targetInfo,
+              edgeKeys: ["BAY_SPUR"],
+              usedReverse: false,
+              planCost: Math.hypot(bay.x - curState.x, bay.y - curState.y),
+            };
+            agv.isRerouted = false;
+            return true;
+          }
+        }
+      }
+
+      if (targetInfo.kind === "service") {
+        targetNode = resolveMaintenanceSlot(agv);
+        agv.serviceSlot = targetNode;
+        targetInfo = { ...targetInfo, nodeId: targetNode };
+      }
+
+      const candidates = getMidEdgeCandidates(agv, extraBlockedKeys, extraBlockedPairs);
+      const combinedPairs = extraBlockedPairs
+        ? new Set([...blockedPairSet, ...extraBlockedPairs])
+        : blockedPairSet;
+
+      let best = null;
+      for (let c = 0; c < candidates.length; c++) {
+        const cand = candidates[c];
+        if (blockedNodes && blockedNodes.has(cand.node) && cand.node !== targetNode) continue;
+        const allowMaint =
+          targetInfo.kind === "service" ||
+          targetInfo.kind === "sidestep" ||
+          MAINT_SLOTS.includes(cand.node) ||
+          cand.node.startsWith("MAINT_J") ||
+          isInsideMaintBay(sampleAgv(agv, 0));
+
+        const result = findShortestPath(cand.node, targetNode, {
+          ownerIndex: agv.index,
+          blockedKeys: extraBlockedKeys,
+          blockedEdgePairs: combinedPairs,
+          blockedNodes,
+          congestionMap,
+          allowMaint,
+        });
+        if (!result) continue;
+
+        const turnaroundBias = preferTurnaround && cand.isTurnaround ? -40 : 0;
+        const totalCost = cand.prefixPenalty + result.cost + turnaroundBias;
+        if (!best || totalCost < best.totalCost) {
+          best = { cand, result, totalCost, allowMaint };
+        }
+      }
+
+      if (!best) return false;
+
+      const { cand, result, totalCost, allowMaint } = best;
+      const { built, edgeKeys } = buildWaypointsFromPath(cand.startWp, result, targetNode);
+
       const congHit =
         !result.usedReverse &&
         result.edges.some((e) => (congestionMap.get(e.edgeKey) || 0) > 0);
-      const noCongOpt = hasObstacle || congestionMap.size > 0
-        ? runDijkstra(searchStartNode, targetNode, {
+      const noCongOpt = obstacles.length > 0 || congestionMap.size > 0
+        ? runDijkstra(cand.node, targetNode, {
             ownerIndex: agv.index,
             blockedKeys: null,
+            blockedEdgePairs: null,
             congestionMap: null,
             allowReverse: false,
             allowMaint,
@@ -1032,113 +1452,504 @@
         !congHit &&
         result.edges.map((e) => e.from).join(",") !== noCongOpt.edges.map((e) => e.from).join(",");
 
-      const rerouted = result.usedReverse || avoidedTraffic;
+      const rerouted = result.usedReverse || cand.isTurnaround || avoidedTraffic;
       if (rerouted && (!agv.isRerouted || logReroute)) {
         rerouteCount++;
-        addLog(
+        emitLog(
           `${agv.route.name} mengalihkan rute (Reroute) menghindari ${
-            result.usedReverse ? "halangan" : "kepadatan"
+            result.usedReverse || cand.isTurnaround ? "halangan" : "kepadatan"
           }`,
         );
       }
 
       if (recordSavings && !rerouted) {
-        const baseline = computeBaselineDist(agv, searchStartNode, targetNode);
-        const totalPlanDist = prefixDist + result.dist;
+        const baseline = computeBaselineDist(agv, cand.node, targetNode);
+        const totalPlanDist = cand.prefixDist + result.dist;
         if (baseline > totalPlanDist + 20) {
           savedMeters += (baseline - totalPlanDist) * PX_TO_METERS;
         }
       }
 
       agv.isRerouted = rerouted;
+      agv.patrolActive = targetInfo.kind === "patrol";
       agv.plan = {
         ...built,
         dist: 0,
         targetInfo,
         edgeKeys,
-        usedReverse: result.usedReverse,
-        planCost: prefixDist + result.cost,
+        usedReverse: result.usedReverse || cand.isTurnaround,
+        planCost: totalCost,
       };
+      return true;
+    }
+
+    function assignConfinedSegmentPatrol(agv) {
+      if (!agv.plan || !agv.plan.segments.length) return false;
+      const curState = getPlanStateAt(agv.plan, agv.plan.dist);
+      const curSeg = curState.seg;
+      const u = curSeg.fromNode;
+      const v = curSeg.toNode;
+      if (!u || !v || u === v) return false;
+      const a = GRAPH_NODES[u];
+      const b = GRAPH_NODES[v];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len <= 0) return false;
+      const s = getProgressAlongEdge(u, v, curState.x, curState.y);
+      const pairKey = getEdgePairKey(u, v);
+      let loT = 0;
+      let hiT = 1;
+      for (let i = 0; i < obstacles.length; i++) {
+        const obs = obstacles[i];
+        if (obs.edgePairKey !== pairKey) continue;
+        const tDir = obs.u === u ? obs.t : 1 - obs.t;
+        if (tDir < s && tDir > loT) loT = tDir;
+        if (tDir > s && tDir < hiT) hiT = tDir;
+      }
+      const marginT = Math.min(0.22, 36 / len);
+      const minSafe = loT > 0 ? loT + marginT : 0.05;
+      const maxSafe = hiT < 1 ? hiT - marginT : 0.95;
+      if (maxSafe - minSafe < 0.06) return false;
+
+      const destT = Math.abs(s - maxSafe) >= Math.abs(s - minSafe) ? maxSafe : minSafe;
+      const destX = a.x + (b.x - a.x) * destT;
+      const destY = a.y + (b.y - a.y) * destT;
+      if (Math.hypot(destX - curState.x, destY - curState.y) < 6) return false;
+
+      const wps = [
+        [curState.x, curState.y, curSeg.track, u, v, `${u}->${v}`],
+        [destX, destY, curSeg.track, u, v, null],
+      ];
+      agv.patrolActive = true;
+      agv.isRerouted = true;
+      agv.plan = {
+        ...buildSegments(wps),
+        dist: 0,
+        targetInfo: { nodeId: destT >= s ? v : u, stationId: null, stationName: "Patroli Jalur Aman", dockSide: 1, kind: "patrol" },
+        edgeKeys: [`${u}->${v}`],
+        usedReverse: true,
+        planCost: 50,
+      };
+      return true;
+    }
+
+    function assignPatrolPlan(agv) {
+      const candidates = getMidEdgeCandidates(agv);
+      const positions = fleet.map((o) => sampleAgv(o, 0));
+      let bestChoice = null;
+
+      for (let c = 0; c < candidates.length; c++) {
+        const startNode = candidates[c].node;
+        const distMap = { [startNode]: 0 };
+        const queue = [startNode];
+        while (queue.length > 0) {
+          const u = queue.shift();
+          const list = TRACK_GRAPH[u] || [];
+          for (let i = 0; i < list.length; i++) {
+            const e = list[i];
+            if (e.ownerIndex !== null && e.ownerIndex !== agv.index) continue;
+            if (e.maintOnly) continue;
+            if (blockedPairSet.has(e.pairKey)) continue;
+            if (distMap[e.to] === undefined) {
+              distMap[e.to] = distMap[u] + e.length;
+              queue.push(e.to);
+            }
+          }
+        }
+        for (const nodeId of Object.keys(distMap)) {
+          if (nodeId === startNode || nodeId.startsWith("bay")) continue;
+          const pt = GRAPH_NODES[nodeId];
+          const crowded = positions.some(
+            (p, idx) => idx !== agv.index && Math.hypot(p.x - pt.x, p.y - pt.y) < 55,
+          );
+          const score = distMap[nodeId] - (crowded ? 220 : 0);
+          if (!bestChoice || score > bestChoice.score) {
+            bestChoice = { nodeId, score };
+          }
+        }
+      }
+
+      if (bestChoice) {
+        const target = {
+          nodeId: bestChoice.nodeId,
+          stationId: null,
+          stationName: "Patroli Jalur Aman",
+          dockSide: 1,
+          kind: "patrol",
+        };
+        if (assignPlan(agv, target, { recordSavings: false })) return true;
+      }
+      return assignConfinedSegmentPatrol(agv);
     }
 
     function planCurrentTarget(agv, opts = {}) {
       const targetInfo = getTargetInfo(agv);
-      assignPlan(agv, targetInfo, opts);
+      if (assignPlan(agv, targetInfo, opts)) {
+        agv.targetBlockedKey = null;
+        return true;
+      }
+
+      const logKey = `${targetInfo.kind}:${targetInfo.nodeId}`;
+      const shouldLog = agv.targetBlockedKey !== logKey;
+      agv.targetBlockedKey = logKey;
+
+      if (targetInfo.kind === "pickup") {
+        const totalMissions = agv.route.missions.length;
+        for (let offset = 1; offset < totalMissions; offset++) {
+          const nextIdx = (agv.missionIndex + offset) % totalMissions;
+          const m = agv.route.missions[nextIdx];
+          if (assignPlan(agv, { ...m.pickup, kind: "pickup" }, { ...opts, recordSavings: false })) {
+            agv.missionIndex = nextIdx;
+            if (shouldLog) {
+              emitLog(`${agv.route.name}: jalur ke ${targetInfo.stationName} terhalang total, beralih ke ${m.pickup.stationName}`);
+            }
+            return true;
+          }
+        }
+        for (let s = 0; s < FALLBACK_STOPS.length; s++) {
+          const stop = FALLBACK_STOPS[s];
+          if (stop.nodeId === targetInfo.nodeId) continue;
+          if (assignPlan(agv, { ...stop, kind: "pickup" }, { ...opts, recordSavings: false })) {
+            if (shouldLog) {
+              emitLog(`${agv.route.name}: target utama terhalang total, beralih sementara ke ${stop.stationName}`);
+            }
+            return true;
+          }
+        }
+      } else if (targetInfo.kind === "dropoff") {
+        for (let s = 0; s < DROPOFF_FALLBACKS.length; s++) {
+          const stop = DROPOFF_FALLBACKS[s];
+          if (stop.nodeId === targetInfo.nodeId) continue;
+          if (assignPlan(agv, { ...stop, kind: "dropoff" }, { ...opts, recordSavings: false })) {
+            if (shouldLog) {
+              emitLog(`${agv.route.name}: jalur ke ${targetInfo.stationName} terhalang total, alihkan antar ke ${stop.stationName}`);
+            }
+            return true;
+          }
+        }
+      }
+
+      if (shouldLog) {
+        emitLog(`${agv.route.name}: jalur ke ${targetInfo.stationName} terhalang total, berpatroli di jalur aman`);
+      }
+      return assignPatrolPlan(agv);
     }
 
-    function replanAffectedForObstacle() {
+    function replanAffectedForObstacles() {
       for (let i = 0; i < fleet.length; i++) {
         const agv = fleet[i];
-        if (!agv.plan || !isAgvMoving(agv) || agv.alignElapsed >= 0) continue;
+        if (!isAgvMoving(agv) || agv.alignElapsed >= 0) continue;
+        if (agv.phase === "loading" || agv.phase === "unloading" || agv.phase === "service" || agv.phase === "charging") {
+          continue;
+        }
+        if (agv.patrolActive) {
+          agv.patrolActive = false;
+          agv.targetBlockedKey = null;
+          planCurrentTarget(agv, { recordSavings: false, logReroute: false });
+          continue;
+        }
+        if (!agv.plan) {
+          planCurrentTarget(agv, { recordSavings: false, logReroute: false });
+          continue;
+        }
         const st = getPlanStateAt(agv.plan, agv.plan.dist);
-        const onBlockedEdgeNow = st.seg && st.seg.edgeKey === "OBS_TOP";
-        if (onBlockedEdgeNow) continue;
-        const remainingKeys = agv.plan.segments
-          .slice(st.segIndex + 1)
-          .map((s) => s.edgeKey);
-        if (hasObstacle && remainingKeys.includes("OBS_TOP")) {
+        let hitsObstacle = false;
+        if (st.seg && st.seg.fromNode && st.seg.toNode) {
+          const s = getProgressAlongEdge(st.seg.fromNode, st.seg.toNode, st.x, st.y);
+          if (!isSegmentRangeClear(st.seg.fromNode, st.seg.toNode, s, 1, obstacles)) {
+            hitsObstacle = true;
+          }
+        }
+        if (!hitsObstacle) {
+          for (let k = st.segIndex + 1; k < agv.plan.segments.length; k++) {
+            const seg = agv.plan.segments[k];
+            if (seg.fromNode && seg.toNode && blockedPairSet.has(getEdgePairKey(seg.fromNode, seg.toNode))) {
+              hitsObstacle = true;
+              break;
+            }
+          }
+        }
+        if (hitsObstacle) {
+          agv.sidestepFor = null;
+          agv.sidestepTarget = null;
+          agv.phase = "driving";
+          agv.blockedBy = null;
+          agv.waitElapsed = 0;
           planCurrentTarget(agv, { recordSavings: false, logReroute: true });
-        } else if (!hasObstacle && agv.isRerouted) {
+        } else if (obstacles.length === 0 && agv.isRerouted) {
           planCurrentTarget(agv, { recordSavings: false, logReroute: false });
         }
       }
     }
 
-    function formatRemainingSvgPath(agv, currSample) {
-      if (!agv.plan || agv.plan.segments.length === 0) return "";
-      let d = `M ${currSample.x.toFixed(1)} ${currSample.y.toFixed(1)}`;
-      for (let s = currSample.segIndex; s < agv.plan.segments.length; s++) {
-        const seg = agv.plan.segments[s];
-        d += ` L ${seg.b[0]} ${seg.b[1]}`;
+    function tryEscapeReroute(unit, blockerUnit, positions) {
+      if (!unit.plan || !unit.plan.targetInfo) return false;
+      const st = getPlanStateAt(unit.plan, unit.plan.dist);
+      if (!st.seg || !st.seg.fromNode || !st.seg.toNode) return false;
+
+      const blockerPos = positions[blockerUnit.index];
+      const extraBlockedKeys = new Set();
+      extraBlockedKeys.add(`${st.seg.fromNode}->${st.seg.toNode}`);
+
+      const extraBlockedPairs = new Set();
+      if (blockerUnit.plan && blockerUnit.plan.segments.length) {
+        const bSt = getPlanStateAt(blockerUnit.plan, blockerUnit.plan.dist);
+        if (bSt.seg && bSt.seg.fromNode && bSt.seg.toNode) {
+          const bPair = getEdgePairKey(bSt.seg.fromNode, bSt.seg.toNode);
+          if (bPair !== getEdgePairKey(st.seg.fromNode, st.seg.toNode)) {
+            extraBlockedPairs.add(bPair);
+          }
+        }
       }
-      return d;
-    }
 
-    function computeTurnInfo(agv, currSample) {
-      if (
-        !isAgvMoving(agv) ||
-        agv.alignElapsed >= 0 ||
-        !agv.plan ||
-        agv.phase !== "driving"
-      ) {
-        return { turn: 0, speedFactor: 1 };
+      const blockedNodes = new Set();
+      for (const id of Object.keys(GRAPH_NODES)) {
+        const pt = GRAPH_NODES[id];
+        if (Math.hypot(pt.x - blockerPos.x, pt.y - blockerPos.y) < 42) {
+          blockedNodes.add(id);
+        }
       }
-      const ahead = sampleAgv(agv, 36);
-      const diff = ((ahead.angle - currSample.angle + 540) % 360) - 180;
-      if (Math.abs(diff) >= 45) {
-        return { turn: diff > 0 ? 1 : -1, speedFactor: TURN_SLOW_FACTOR };
+
+      const ok = assignPlan(unit, unit.plan.targetInfo, {
+        recordSavings: false,
+        logReroute: true,
+        extraBlockedKeys,
+        extraBlockedPairs,
+        blockedNodes,
+        preferTurnaround: true,
+      });
+      if (ok) {
+        unit.phase = "driving";
+        unit.blockedBy = null;
+        unit.waitElapsed = 0;
+        unit.yieldLoggedFor = null;
       }
-      return { turn: 0, speedFactor: 1 };
+      return ok;
     }
 
-    function addLog(message) {
-      const logs = $("logs");
-      const li = document.createElement("li");
+    function trySidestepEscape(unit, blockerUnit, positions) {
+      if (!unit.plan || unit.serviceRequested || unit.sidestepTarget) return false;
+      const st = getPlanStateAt(unit.plan, unit.plan.dist);
+      if (!st.seg || !st.seg.fromNode || !st.seg.toNode) return false;
 
-      const check = document.createElement("span");
-      check.className = "log-check";
-      check.setAttribute("aria-hidden", "true");
-      check.appendChild(createCheckIcon());
+      const blockerPos = positions[blockerUnit.index];
+      const unitPos = positions[unit.index];
+      const toPt = GRAPH_NODES[st.seg.toNode];
+      const fromPt = GRAPH_NODES[st.seg.fromNode];
+      const blockerTowardTo =
+        Math.hypot(blockerPos.x - toPt.x, blockerPos.y - toPt.y) <=
+        Math.hypot(blockerPos.x - fromPt.x, blockerPos.y - fromPt.y);
 
-      const time = document.createElement("span");
-      time.className = "log-time";
-      time.textContent = formatTimeOfDay();
+      const startNode = blockerTowardTo ? st.seg.fromNode : st.seg.toNode;
+      const s = getProgressAlongEdge(st.seg.fromNode, st.seg.toNode, st.x, st.y);
+      const exitClear = blockerTowardTo
+        ? isSegmentRangeClear(st.seg.fromNode, st.seg.toNode, 0, s, obstacles)
+        : isSegmentRangeClear(st.seg.fromNode, st.seg.toNode, s, 1, obstacles);
+      if (!exitClear) return false;
 
-      const msg = document.createElement("span");
-      msg.className = "log-msg";
-      msg.textContent = message;
+      // Collect immediate forward nodes needed by the blocker so we step off its corridor
+      const blockerPathNodes = new Set();
+      if (blockerUnit.plan && blockerUnit.plan.segments.length) {
+        const bSt = getPlanStateAt(blockerUnit.plan, blockerUnit.plan.dist);
+        for (let k = bSt.segIndex; k < Math.min(bSt.segIndex + 3, blockerUnit.plan.segments.length); k++) {
+          const bSeg = blockerUnit.plan.segments[k];
+          if (bSeg.fromNode) blockerPathNodes.add(bSeg.fromNode);
+          if (bSeg.toNode) blockerPathNodes.add(bSeg.toNode);
+        }
+      }
 
-      li.append(check, time, msg);
-      logs.prepend(li);
-      while (logs.children.length > 7) logs.lastElementChild.remove();
+      const distMap = { [startNode]: 0 };
+      const queue = [startNode];
+      while (queue.length > 0) {
+        const u = queue.shift();
+        if (distMap[u] > 420) continue;
+        const list = TRACK_GRAPH[u] || [];
+        for (let i = 0; i < list.length; i++) {
+          const e = list[i];
+          if (e.ownerIndex !== null && e.ownerIndex !== unit.index) continue;
+          if (blockedPairSet.has(e.pairKey)) continue;
+          // Do not search through the blocker's current position
+          const ePt = GRAPH_NODES[e.to];
+          if (Math.hypot(ePt.x - blockerPos.x, ePt.y - blockerPos.y) < 42) continue;
+          if (e.maintOnly && getOccupiedMaintNodes(unit.index).has(e.to)) continue;
+          if (distMap[e.to] === undefined) {
+            distMap[e.to] = distMap[u] + e.length;
+            queue.push(e.to);
+          }
+        }
+      }
+
+      let bestEscape = null;
+      let bestScore = Infinity;
+      for (const nodeId of Object.keys(distMap)) {
+        const pt = GRAPH_NODES[nodeId];
+        if (Math.hypot(pt.x - unitPos.x, pt.y - unitPos.y) < 28) continue;
+        const occupied = positions.some(
+          (p, idx) => idx !== unit.index && Math.hypot(p.x - pt.x, p.y - pt.y) < 52,
+        );
+        if (occupied) continue;
+        const onBlockerPath = blockerPathNodes.has(nodeId);
+        const maintBonus = nodeId.startsWith("MAINT_J") ? -40 : 0;
+        const score = distMap[nodeId] + (onBlockerPath ? 500 : 0) + maintBonus;
+        if (score < bestScore) {
+          bestScore = score;
+          bestEscape = nodeId;
+        }
+      }
+
+      if (!bestEscape) return false;
+
+      const origTarget = unit.plan.targetInfo;
+      const sidestepTargetInfo = {
+        nodeId: bestEscape,
+        stationId: null,
+        stationName: origTarget.stationName,
+        dockSide: 1,
+        kind: "sidestep",
+      };
+
+      const extraBlockedKeys = new Set();
+      if (blockerTowardTo) {
+        extraBlockedKeys.add(`${st.seg.fromNode}->${st.seg.toNode}`);
+      } else {
+        extraBlockedKeys.add(`${st.seg.toNode}->${st.seg.fromNode}`);
+      }
+
+      const assigned = assignPlan(unit, sidestepTargetInfo, {
+        recordSavings: false,
+        logReroute: false,
+        extraBlockedKeys,
+        preferTurnaround: blockerTowardTo,
+      });
+      if (!assigned) return false;
+
+      unit.sidestepFor = blockerUnit.route.name;
+      unit.sidestepTarget = origTarget;
+      unit.sidestepWaitElapsed = 0;
+      unit.phase = "driving";
+      unit.blockedBy = null;
+      unit.waitElapsed = 0;
+      unit.isRerouted = true;
+      rerouteCount++;
+      emitLog(`${unit.route.name} menepi sementara memberi jalan ${blockerUnit.route.name}`);
+      return true;
     }
 
-    function getDwellDuration() {
-      return Math.min(3.4, Math.max(1.0, (BASE_DWELL_SEC * 60) / speed));
+    function resolveDeadlocks(positions) {
+      // 1. Immediate turnaround/reroute if blocked directly by a physical obstacle
+      for (let i = 0; i < fleet.length; i++) {
+        const agv = fleet[i];
+        if (!isAgvMoving(agv) || agv.phase !== "waiting") continue;
+        if (agv.blockedBy === OBSTACLE_NAME && agv.waitElapsed >= 0.05) {
+          agv.waitElapsed = 0;
+          agv.phase = "driving";
+          agv.blockedBy = null;
+          planCurrentTarget(agv, { recordSavings: false, logReroute: true });
+        }
+      }
+
+      // 2. Build wait-graph (index -> blockerIndex or -1)
+      const waitEdge = new Array(fleet.length).fill(-1);
+      for (let i = 0; i < fleet.length; i++) {
+        const agv = fleet[i];
+        if (!isAgvMoving(agv) || agv.phase !== "waiting" || !agv.blockedBy) continue;
+        if (agv.blockedBy === OBSTACLE_NAME) continue;
+        const bIdx = fleet.findIndex((o) => o.route.name === agv.blockedBy);
+        if (bIdx !== -1) waitEdge[i] = bIdx;
+      }
+
+      // 3. Detect 2-cycles and 3-cycles in wait-graph
+      const cycleMembers = new Set();
+      for (let start = 0; start < fleet.length; start++) {
+        if (waitEdge[start] === -1) continue;
+        let curr = waitEdge[start];
+        const seen = new Set([start]);
+        while (curr !== -1 && !seen.has(curr)) {
+          seen.add(curr);
+          curr = waitEdge[curr];
+        }
+        if (curr === start) {
+          for (const m of seen) cycleMembers.add(m);
+        }
+      }
+
+      // 4. Also detect global fleet stall (all active non-service units waiting simultaneously)
+      const activeIndices = [];
+      for (let i = 0; i < fleet.length; i++) {
+        const a = fleet[i];
+        if (isAgvMoving(a) && a.phase !== "service" && a.phase !== "charging") {
+          activeIndices.push(i);
+        }
+      }
+      const allActiveWaiting =
+        activeIndices.length >= 2 &&
+        activeIndices.every((idx) => fleet[idx].phase === "waiting" && fleet[idx].waitElapsed >= DEADLOCK_WAIT_SEC);
+
+      const candidateIndices = new Set();
+      if (cycleMembers.size > 0) {
+        const readyCycle = [...cycleMembers].some((idx) => fleet[idx].waitElapsed >= DEADLOCK_WAIT_SEC);
+        if (readyCycle) {
+          for (const idx of cycleMembers) candidateIndices.add(idx);
+          // Add any convoy tail waiting right behind a cycle member so the rear clears first
+          for (let i = 0; i < fleet.length; i++) {
+            if (waitEdge[i] !== -1 && cycleMembers.has(waitEdge[i])) {
+              candidateIndices.add(i);
+            }
+          }
+        }
+      } else if (allActiveWaiting) {
+        for (const idx of activeIndices) candidateIndices.add(idx);
+      }
+
+      if (candidateIndices.size > 0) {
+        // Order: convoy tail first, then empty cargo, then rerouted, then index
+        const ordered = [...candidateIndices].sort((aIdx, bIdx) => {
+          const aIsTail = waitEdge.indexOf(aIdx) === -1 ? 0 : 1;
+          const bIsTail = waitEdge.indexOf(bIdx) === -1 ? 0 : 1;
+          if (aIsTail !== bIsTail) return aIsTail - bIsTail;
+          const a = fleet[aIdx];
+          const b = fleet[bIdx];
+          if (a.cargo !== b.cargo) return a.cargo ? 1 : -1;
+          if (a.isRerouted !== b.isRerouted) return a.isRerouted ? -1 : 1;
+          return bIdx - aIdx;
+        });
+
+        for (let k = 0; k < ordered.length; k++) {
+          const uIdx = ordered[k];
+          const unit = fleet[uIdx];
+          const bIdx = waitEdge[uIdx];
+          const blockerUnit = bIdx !== -1 ? fleet[bIdx] : null;
+          if (!blockerUnit || unit.sidestepTarget) continue;
+
+          if (tryEscapeReroute(unit, blockerUnit, positions)) return;
+          if (trySidestepEscape(unit, blockerUnit, positions)) return;
+        }
+      }
+
+      // 5. Waiting behind stationary or slow unit on a multi-path grid -> reroute around it
+      for (let i = 0; i < fleet.length; i++) {
+        const agv = fleet[i];
+        if (!isAgvMoving(agv) || agv.phase !== "waiting" || agv.sidestepTarget) continue;
+        const bIdx = waitEdge[i];
+        if (bIdx === -1) continue;
+        const blocker = fleet[bIdx];
+        const stationaryThreshold =
+          blocker.paused || blocker.phase === "service" || blocker.phase === "charging"
+            ? 0.45
+            : 1.75;
+        if (agv.waitElapsed >= stationaryThreshold) {
+          agv.waitElapsed = 0;
+          if (!tryEscapeReroute(agv, blocker, positions)) {
+            if (blocker.paused || blocker.phase === "service") {
+              trySidestepEscape(agv, blocker, positions);
+            }
+          }
+        }
+      }
     }
 
-    function stepSimulation(dt) {
+    function step(dt) {
       if (estopActive) return;
+      elapsed += dt;
       const baseStepDist = ((BASE_SPEED_PX * speed) / 60) * dt;
       const positions = fleet.map((agv) => sampleAgv(agv, 0));
       const probeList = fleet.map((agv) =>
@@ -1163,7 +1974,7 @@
             agv.velocityScale = 0;
             agv.missionStartedAt = elapsed;
             planCurrentTarget(agv, { recordSavings: true });
-            addLog(`${route.name} baterai penuh (100%), kembali beroperasi`);
+            emitLog(`${route.name} baterai penuh (100%), kembali beroperasi`);
           }
           continue;
         }
@@ -1183,12 +1994,12 @@
               agv.returning = false;
               agv.enabled = false;
               agv.phase = "charging";
-              addLog(`${route.name} mulai mengisi daya di Charging Bay`);
+              emitLog(`${route.name} mulai mengisi daya di Charging Bay`);
             } else {
               agv.returning = false;
               agv.enabled = false;
               agv.phase = "driving";
-              addLog(`${route.name} tiba di bay parkir`);
+              emitLog(`${route.name} tiba di bay parkir`);
             }
           }
           continue;
@@ -1212,7 +2023,7 @@
 
             if (prevPhase === "loading") {
               agv.cargo = true;
-              addLog(`${route.name} mengambil barang di ${mission.pickup.stationName}`);
+              emitLog(`${route.name} mengambil barang di ${mission.pickup.stationName}`);
               planCurrentTarget(agv, { recordSavings: true });
             } else {
               agv.cargo = false;
@@ -1221,7 +2032,7 @@
                 cycleSumSec += Math.max(0.5, elapsed - agv.missionStartedAt);
               }
               agv.missionStartedAt = elapsed;
-              addLog(`${route.name} meletakkan barang di ${mission.dropoff.stationName}`);
+              emitLog(`${route.name} meletakkan barang di ${mission.dropoff.stationName}`);
               agv.missionIndex = (agv.missionIndex + 1) % route.missions.length;
               if (agv.serviceRequested) {
                 planCurrentTarget(agv, { recordSavings: true });
@@ -1230,7 +2041,7 @@
                 agv.returning = true;
                 agv.enabled = false;
                 planCurrentTarget(agv, { recordSavings: true });
-                addLog(`${route.name} baterai rendah (${Math.round(agv.battery)}%), menuju Charging Bay`);
+                emitLog(`${route.name} baterai rendah (${Math.round(agv.battery)}%), menuju Charging Bay`);
               } else {
                 planCurrentTarget(agv, { recordSavings: true });
               }
@@ -1241,22 +2052,28 @@
 
         if (
           agv.sidestepTarget &&
-          agv.currentNode === "MAINT_J1" &&
           agv.plan &&
+          agv.plan.targetInfo &&
+          agv.plan.targetInfo.kind === "sidestep" &&
           agv.plan.dist >= agv.plan.total - 0.5
         ) {
+          agv.currentNode = agv.plan.targetInfo.nodeId;
+          agv.plan.dist = agv.plan.total;
+          agv.sidestepWaitElapsed += dt;
           const pIdx = fleet.findIndex((o) => o.route.name === agv.sidestepFor);
           const passer = pIdx !== -1 ? fleet[pIdx] : null;
           const pPos = pIdx !== -1 ? positions[pIdx] : null;
-          const passerStillOnPinch =
+          const distToPasser = pPos
+            ? Math.hypot(pPos.x - positions[i].x, pPos.y - positions[i].y)
+            : Infinity;
+          const passerStillNear =
             passer &&
-            pPos &&
             isAgvMoving(passer) &&
             passer.phase !== "service" &&
-            Math.abs(pPos.x - 886) <= 45 &&
-            pPos.y >= 240 &&
-            pPos.y <= 496;
-          if (passerStillOnPinch) {
+            distToPasser < 115 &&
+            agv.sidestepWaitElapsed < 3.6;
+
+          if (passerStillNear) {
             agv.phase = "waiting";
             agv.blockedBy = agv.sidestepFor;
             continue;
@@ -1264,10 +2081,13 @@
           const resumeTarget = agv.sidestepTarget;
           agv.sidestepTarget = null;
           agv.sidestepFor = null;
+          agv.sidestepWaitElapsed = 0;
           agv.phase = "driving";
           agv.blockedBy = null;
           agv.waitElapsed = 0;
-          assignPlan(agv, resumeTarget, { recordSavings: false });
+          if (!assignPlan(agv, resumeTarget, { recordSavings: false })) {
+            planCurrentTarget(agv, { recordSavings: false });
+          }
           continue;
         }
 
@@ -1286,7 +2106,8 @@
           fleet,
           positions,
           probeList,
-          hasObstacle,
+          obstacles,
+          corridorContext,
         );
         if (blocker) {
           agv.phase = "waiting";
@@ -1294,110 +2115,9 @@
           agv.velocityScale = 0;
           if (agv.yieldLoggedFor !== blocker) {
             agv.yieldLoggedFor = blocker;
-            addLog(`${route.name} berhenti memberi jalan ${blocker}`);
+            emitLog(`${route.name} berhenti memberi jalan ${blocker}`);
           }
           agv.waitElapsed += dt;
-          if (blocker !== OBSTACLE_POS.name && agv.waitElapsed >= REROUTE_WAIT_SEC && agv.plan) {
-            agv.waitElapsed = 0;
-            const st = getPlanStateAt(agv.plan, agv.plan.dist);
-            const blockerAgv = fleet.find((o) => o.route.name === blocker);
-            const mutualBlock = blockerAgv && blockerAgv.blockedBy === route.name;
-            if (mutualBlock && st.seg && st.seg.fromNode && st.seg.toNode) {
-              const findBackoutEsc = (unit, uSt) => {
-                if (!uSt || !uSt.seg || !uSt.seg.fromNode || !uSt.seg.toNode) return null;
-                const escBlocked = new Set(getBlockedKeySet() || []);
-                escBlocked.add(`${uSt.seg.fromNode}->${uSt.seg.toNode}`);
-                escBlocked.add(`${uSt.seg.toNode}->${uSt.seg.fromNode}`);
-                return findShortestPath(uSt.seg.fromNode, unit.plan.targetInfo.nodeId, {
-                  ownerIndex: unit.index,
-                  blockedKeys: escBlocked,
-                  congestionMap: buildCongestionMap(unit.index),
-                });
-              };
-              const leader = isMutualEscapeLeader(agv, blockerAgv);
-              const blockerSt = blockerAgv.plan ? getPlanStateAt(blockerAgv.plan, blockerAgv.plan.dist) : null;
-              const partnerHasNoEsc = blockerSt && !findBackoutEsc(blockerAgv, blockerSt);
-              const esc = leader || partnerHasNoEsc ? findBackoutEsc(agv, st) : null;
-              if (esc) {
-                const backKey = `${st.seg.toNode}->${st.seg.fromNode}`;
-                const wps = [[st.x, st.y, st.seg.track, st.seg.toNode, st.seg.fromNode, backKey]];
-                const eKeys = [backKey];
-                for (let e = 0; e < esc.edges.length; e++) {
-                  const edge = esc.edges[e];
-                  const a = GRAPH_NODES[edge.from];
-                  wps.push([a.x, a.y, edge.track, edge.from, edge.to, edge.edgeKey]);
-                  eKeys.push(edge.edgeKey);
-                }
-                const endNode = GRAPH_NODES[agv.plan.targetInfo.nodeId];
-                wps.push([endNode.x, endNode.y, endNode.label, agv.plan.targetInfo.nodeId, null, null]);
-                agv.plan = {
-                  ...buildSegments(wps),
-                  dist: 0,
-                  targetInfo: agv.plan.targetInfo,
-                  edgeKeys: eKeys,
-                  usedReverse: esc.usedReverse,
-                  planCost: esc.cost,
-                };
-                agv.isRerouted = true;
-                rerouteCount++;
-                addLog(`${route.name} mundur mengalihkan rute dari ${blocker}`);
-                continue;
-              }
-              const eastPinch = ["MR_MAINT->MR_DOCK", "MR_DOCK->MR_MAINT", "BR->MR_MAINT", "MR_MAINT->BR"];
-              const bIdx = fleet.indexOf(blockerAgv);
-              const bPos = bIdx !== -1 ? positions[bIdx] : null;
-              const aisleBusy = fleet.some(
-                (o, idx) => idx !== i && o.phase !== "service" && isInsideMaintBay(positions[idx]) && positions[idx].y < 455,
-              );
-              const mr = GRAPH_NODES.MR_MAINT;
-              const myApronDist = Math.hypot(st.x - mr.x, st.y - mr.y);
-              const otherApronDist = bPos ? Math.hypot(bPos.x - mr.x, bPos.y - mr.y) : Infinity;
-              const canClaimSidestep = myApronDist < otherApronDist - 2 || (Math.abs(myApronDist - otherApronDist) <= 2 && leader);
-              if (
-                eastPinch.includes(getSegKey(st.seg)) &&
-                !agv.serviceRequested &&
-                !agv.sidestepTarget &&
-                !aisleBusy &&
-                canClaimSidestep
-              ) {
-                const origTarget = agv.plan.targetInfo;
-                const j1 = GRAPH_NODES.MAINT_J1;
-                const wps = [[st.x, st.y, "Parkir Maintenance", "MR_MAINT", "MAINT_J1", "MAINT_BAY"]];
-                if (myApronDist > 2) {
-                  wps[0] = [st.x, st.y, st.seg.track, st.seg.fromNode, "MR_MAINT", null];
-                  wps.push([mr.x, mr.y, "Parkir Maintenance", "MR_MAINT", "MAINT_J1", "MAINT_BAY"]);
-                }
-                wps.push([j1.x, j1.y, "Parkir Maintenance", "MAINT_J1", null, null]);
-                agv.sidestepFor = blockerAgv.route.name;
-                agv.sidestepTarget = origTarget;
-                agv.plan = {
-                  ...buildSegments(wps),
-                  dist: 0,
-                  targetInfo: { nodeId: "MAINT_J1", stationId: null, stationName: origTarget.stationName, dockSide: 1, kind: "sidestep" },
-                  edgeKeys: ["MAINT_BAY"],
-                  usedReverse: true,
-                  planCost: 120,
-                };
-                agv.isRerouted = true;
-                rerouteCount++;
-                addLog(`${route.name} menepi ke apron Maintenance memberi jalan ${blocker}`);
-                continue;
-              }
-            }
-            const congestionMap = buildCongestionMap(agv.index);
-            if (st.seg && st.seg.toNode && congestionMap.size > 0) {
-              const alt = runDijkstra(st.seg.toNode, agv.plan.targetInfo.nodeId, {
-                ownerIndex: agv.index,
-                blockedKeys: getBlockedKeySet(),
-                congestionMap,
-                allowReverse: false,
-              });
-              const remCost = agv.plan.total - agv.plan.dist + (congestionMap.get(st.seg.edgeKey) || 0);
-              if (alt && alt.cost + 180 < remCost) {
-                planCurrentTarget(agv, { recordSavings: false, logReroute: true });
-              }
-            }
-          }
           continue;
         }
 
@@ -1413,9 +2133,10 @@
 
         if (agv.missionStartedAt === null) agv.missionStartedAt = elapsed;
 
-        const turnInfo = computeTurnInfo(agv, positions[i]);
-        agv.velocityScale +=
-          (turnInfo.speedFactor - agv.velocityScale) * Math.min(1, dt * 6);
+        const ahead = sampleAgv(agv, 36);
+        const diff = ((ahead.angle - positions[i].angle + 540) % 360) - 180;
+        const speedFactor = Math.abs(diff) >= 45 ? TURN_SLOW_FACTOR : 1;
+        agv.velocityScale += (speedFactor - agv.velocityScale) * Math.min(1, dt * 6);
         const stepDist = baseStepDist * Math.max(0.25, agv.velocityScale);
 
         const drainRate = agv.cargo ? BATT_DRAIN_LOAD : BATT_DRAIN_IDLE;
@@ -1424,6 +2145,7 @@
           !agv.returning &&
           !agv.serviceRequested &&
           !agv.cargo &&
+          !agv.patrolActive &&
           agv.currentNode !== route.bayNode &&
           agv.battery <= LOW_BATT_THRESHOLD
         ) {
@@ -1431,7 +2153,7 @@
           agv.returning = true;
           agv.enabled = false;
           planCurrentTarget(agv, { recordSavings: true });
-          addLog(`${route.name} baterai rendah (${Math.round(agv.battery)}%), menuju Charging Bay`);
+          emitLog(`${route.name} baterai rendah (${Math.round(agv.battery)}%), menuju Charging Bay`);
           continue;
         }
 
@@ -1461,6 +2183,9 @@
           } else if (arrived.kind === "sidestep") {
             agv.phase = "waiting";
             agv.blockedBy = agv.sidestepFor;
+          } else if (arrived.kind === "patrol") {
+            agv.patrolActive = false;
+            planCurrentTarget(agv, { recordSavings: false });
           } else if (arrived.kind === "service") {
             agv.phase = "service";
             agv.serviceSlot = arrived.nodeId;
@@ -1468,7 +2193,7 @@
             agv.dwellElapsed = 0;
             agv.activeStationId = arrived.stationId;
             agv.dockSide = arrived.dockSide;
-            addLog(`${route.name} tiba di Bay Maintenance, menunggu Selesai Servis`);
+            emitLog(`${route.name} tiba di Bay Maintenance, menunggu Selesai Servis`);
           } else if (arrived.kind === "pickup") {
             const arrivalSample = sampleAgv(agv, 0);
             agv.phase = "loading";
@@ -1489,12 +2214,602 @@
 
         agv.plan.dist = nextDist;
       }
+
+      resolveDeadlocks(positions);
+    }
+
+    function snapPoint(x, y, opts = {}) {
+      return snapPointToTrack(x, y, {
+        obstacles,
+        fleet,
+        sampleFn: sampleAgv,
+        ...opts,
+      });
+    }
+
+    function addObstacleAt(x, y) {
+      const snapped = snapPoint(x, y, { ignoreExistingHit: false });
+      if (snapped.existingObstacle && snapped.valid) {
+        return { added: false, hitExisting: snapped.existingObstacle, reason: "Titik sudah memiliki halangan" };
+      }
+      if (!snapped.valid) {
+        return { added: false, reason: snapped.reason, snapped };
+      }
+      const obs = {
+        id: nextObstacleId++,
+        u: snapped.u,
+        v: snapped.v,
+        edgePairKey: snapped.pairKey,
+        t: snapped.t,
+        x: snapped.x,
+        y: snapped.y,
+        track: snapped.track,
+      };
+      obstacles.push(obs);
+      rebuildTopologyCache();
+      replanAffectedForObstacles();
+      emitLog(`Halangan #${obs.id} dipasang di ${obs.track} (${obs.x}, ${obs.y})`);
+      return { added: true, obstacle: obs };
+    }
+
+    function removeObstacle(id) {
+      const idx = obstacles.findIndex((o) => o.id === id);
+      if (idx === -1) return null;
+      const [removed] = obstacles.splice(idx, 1);
+      rebuildTopologyCache();
+      replanAffectedForObstacles();
+      emitLog(`Halangan #${removed.id} di ${removed.track} dihapus`);
+      return removed;
+    }
+
+    function toggleObstacleAt(x, y) {
+      const snapped = snapPoint(x, y, { ignoreExistingHit: false });
+      if (snapped.existingObstacle) {
+        const removed = removeObstacle(snapped.existingObstacle.id);
+        return { action: "removed", obstacle: removed };
+      }
+      const added = addObstacleAt(x, y);
+      return { action: added.added ? "added" : "rejected", ...added };
+    }
+
+    function clearObstacles() {
+      if (obstacles.length === 0) return 0;
+      const count = obstacles.length;
+      obstacles = [];
+      rebuildTopologyCache();
+      replanAffectedForObstacles();
+      emitLog(`${count} halangan dibersihkan dari jalur`);
+      return count;
+    }
+
+    function startAll() {
+      if (estopActive || isAllRunning()) return false;
+      for (let i = 0; i < fleet.length; i++) {
+        const agv = fleet[i];
+        const needsPlan = !agv.plan || agv.returning || agv.phase === "charging";
+        agv.paused = false;
+        agv.yieldLoggedFor = null;
+        agv.blockedBy = null;
+        agv.waitElapsed = 0;
+        agv.alignElapsed = -1;
+        agv.returning = false;
+        agv.autoCharging = false;
+        agv.serviceReturnBay = false;
+        if (agv.phase === "charging") agv.phase = "driving";
+        agv.enabled = true;
+        if (needsPlan) planCurrentTarget(agv, { recordSavings: true });
+      }
+      emitLog("Semua AGV mulai bergerak");
+      return true;
+    }
+
+    function pauseAll() {
+      if (estopActive || !isAnyActive()) return false;
+      for (let i = 0; i < fleet.length; i++) {
+        const agv = fleet[i];
+        if (agv.enabled || agv.returning || agv.phase === "charging") {
+          agv.paused = true;
+          if (agv.phase === "waiting") {
+            agv.phase = "driving";
+            agv.blockedBy = null;
+          }
+        }
+      }
+      emitLog("Simulasi dijeda");
+      return true;
+    }
+
+    function reset() {
+      elapsed = 0;
+      obstacles = [];
+      nextObstacleId = 1;
+      rebuildTopologyCache();
+      estopActive = false;
+      alarmCount = 0;
+      totalTrips = 0;
+      cycleSumSec = 0;
+      savedMeters = 0;
+      rerouteCount = 0;
+      fleet = createInitialFleet(AGV_ROUTES);
+      emitLog("Simulasi di-reset ke posisi parkir awal");
+    }
+
+    function toggleAgv(index) {
+      if (estopActive) return;
+      const agv = fleet[index];
+      if (!agv || agv.phase === "service") return;
+      const route = agv.route;
+      agv.yieldLoggedFor = null;
+      agv.blockedBy = null;
+      agv.waitElapsed = 0;
+
+      if (agv.paused) {
+        agv.paused = false;
+        agv.alignElapsed = -1;
+        agv.returning = false;
+        if (agv.phase === "charging") agv.phase = "driving";
+        agv.autoCharging = false;
+        agv.enabled = true;
+        planCurrentTarget(agv, { recordSavings: true });
+        emitLog(`${route.name} melanjutkan operasi`);
+      } else if (agv.enabled) {
+        agv.enabled = false;
+        agv.returning = true;
+        agv.autoCharging = false;
+        agv.serviceRequested = false;
+        agv.serviceReturnBay = false;
+        agv.serviceSlot = null;
+        agv.sidestepFor = null;
+        agv.sidestepTarget = null;
+        agv.sidestepWaitElapsed = 0;
+        agv.patrolActive = false;
+        agv.phase = "driving";
+        agv.dwellElapsed = 0;
+        agv.activeStationId = null;
+        planCurrentTarget(agv, { recordSavings: true });
+        emitLog(`${route.name} dihentikan, menuju bay parkir`);
+      } else if (agv.returning || agv.phase === "charging") {
+        agv.alignElapsed = -1;
+        agv.returning = false;
+        agv.autoCharging = false;
+        agv.enabled = true;
+        if (agv.phase === "waiting" || agv.phase === "charging") {
+          agv.phase = "driving";
+        }
+        planCurrentTarget(agv, { recordSavings: true });
+        emitLog(`${route.name} melanjutkan operasi`);
+      } else {
+        agv.enabled = true;
+        agv.returning = false;
+        agv.autoCharging = false;
+        agv.serviceReturnBay = false;
+        agv.paused = false;
+        agv.alignElapsed = -1;
+        agv.phase = "driving";
+        if (agv.battery < CHARGE_TARGET && agv.battery <= LOW_BATT_THRESHOLD) {
+          agv.battery = 50;
+        }
+        planCurrentTarget(agv, { recordSavings: true });
+        emitLog(`${route.name} dijalankan manual`);
+      }
+    }
+
+    function requestMaintenance(index) {
+      if (estopActive) return;
+      const agv = fleet[index];
+      if (!agv) return;
+      const route = agv.route;
+      agv.waitElapsed = 0;
+
+      if (agv.phase === "service") {
+        agv.phase = "driving";
+        agv.dwellElapsed = 0;
+        agv.activeStationId = null;
+        agv.blockedBy = null;
+        agv.yieldLoggedFor = null;
+        agv.velocityScale = 0;
+        agv.serviceRequested = false;
+        agv.battery = 100;
+        agv.paused = false;
+        const returnBay = agv.serviceReturnBay;
+        agv.serviceReturnBay = false;
+        emitLog(`${route.name} selesai servis di Maintenance (Baterai 100%)`);
+        if (returnBay) {
+          agv.returning = true;
+          agv.enabled = false;
+        } else {
+          agv.returning = false;
+          agv.enabled = true;
+        }
+        planCurrentTarget(agv, { recordSavings: true });
+      } else if (agv.serviceRequested) {
+        agv.serviceRequested = false;
+        agv.serviceSlot = null;
+        const shouldReturnBay = agv.serviceReturnBay;
+        agv.serviceReturnBay = false;
+        if (shouldReturnBay) {
+          agv.returning = true;
+          agv.enabled = false;
+          planCurrentTarget(agv, { recordSavings: false });
+        } else {
+          agv.returning = false;
+          agv.enabled = true;
+          planCurrentTarget(agv, { recordSavings: true });
+        }
+        emitLog(`Jadwal servis ${route.name} dibatalkan`);
+      } else {
+        const wasIdleOrReturning =
+          (!agv.enabled && !agv.paused) || agv.returning || agv.phase === "charging";
+        agv.serviceReturnBay = wasIdleOrReturning;
+        agv.serviceRequested = true;
+        agv.sidestepFor = null;
+        agv.sidestepTarget = null;
+        agv.sidestepWaitElapsed = 0;
+        agv.patrolActive = false;
+        agv.paused = false;
+        agv.autoCharging = false;
+        agv.returning = false;
+        agv.alignElapsed = -1;
+        agv.enabled = true;
+        if (agv.phase === "loading") {
+          agv.phase = "driving";
+          agv.cargo = false;
+          agv.dwellElapsed = 0;
+          agv.activeStationId = null;
+        } else if (agv.phase === "charging" || agv.phase === "waiting") {
+          agv.phase = "driving";
+          agv.blockedBy = null;
+        }
+        if (agv.phase !== "unloading") {
+          planCurrentTarget(agv, { recordSavings: true });
+        }
+        emitLog(
+          agv.cargo
+            ? `${route.name} selesaikan antar, lalu menuju Maintenance`
+            : `${route.name} dijadwalkan servis tercepat ke Maintenance`,
+        );
+      }
+    }
+
+    function toggleEstop() {
+      estopActive = !estopActive;
+      if (estopActive) {
+        alarmCount++;
+        emitLog("E-STOP DARURAT AKTIF: Seluruh armada dihentikan");
+      } else {
+        emitLog("E-STOP dilepas, simulasi siap dilanjutkan");
+      }
+      return estopActive;
+    }
+
+    function setSpeed(nextSpeed) {
+      speed = nextSpeed;
+      for (let i = 0; i < fleet.length; i++) {
+        fleet[i].dwellDuration = getDwellDuration();
+      }
+    }
+
+    return {
+      step,
+      snapPoint,
+      addObstacleAt,
+      removeObstacle,
+      toggleObstacleAt,
+      clearObstacles,
+      startAll,
+      pauseAll,
+      reset,
+      toggleAgv,
+      requestMaintenance,
+      toggleEstop,
+      setSpeed,
+      isAgvMoving,
+      isAnyActive,
+      isAllRunning,
+      getCurrentMission,
+      sampleAgv,
+      getFleet: () => fleet,
+      getObstacles: () => obstacles,
+      getBlockedPairSet: () => blockedPairSet,
+      getStats: () => ({
+        elapsed,
+        speed,
+        estopActive,
+        alarmCount,
+        totalTrips,
+        cycleSumSec,
+        savedMeters,
+        rerouteCount,
+      }),
+    };
+  }
+
+  function initApp() {
+    const $ = (id) => document.getElementById(id);
+
+    syncThemeControls(currentTheme);
+
+    const toggleBtn = $("themeToggle");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        currentTheme = currentTheme === "dark" ? "light" : "dark";
+        writeStoredTheme(currentTheme);
+        applyTheme(currentTheme);
+      });
+    }
+
+    if (colorQuery) {
+      const handleSystemChange = (event) => {
+        if (readStoredTheme()) return;
+        currentTheme = event.matches ? "dark" : "light";
+        applyTheme(currentTheme);
+      };
+      if (colorQuery.addEventListener) {
+        colorQuery.addEventListener("change", handleSystemChange);
+      } else if (colorQuery.addListener) {
+        colorQuery.addListener(handleSystemChange);
+      }
+    }
+
+    const stationIds = [
+      "stPickUp1",
+      "stPaintStore",
+      "stPickUp2",
+      "stPickUp3",
+      "stLineAssy1",
+      "stPartStore",
+      "stLineAssy3",
+      "stMaintenance",
+      "stMaintenanceYard",
+      "stStore1",
+      "stStore2",
+      "stStore3",
+      "stPack",
+    ];
+
+    const sim = createSimulationEngine({ onLog: addLog });
+    const mapSvg = $("factoryMap");
+    const obstaclesLayer = $("trackObstacles");
+    const previewEl = $("obstaclePreview");
+    const obstacleHintEl = $("obstacleHint");
+    const clearObstaclesBtn = $("clearObstaclesBtn");
+    const clearObstaclesLabel = $("clearObstaclesLabel");
+    let last = 0;
+    let raf = 0;
+    let filter = "all";
+    let isPlacingObstacle = false;
+    let previewState = null;
+    let kbdEdgeIdx = 0;
+    let lastObsSignature = "";
+    let hintNotice = null;
+    let hintTimer = 0;
+
+    function showHintNotice(text, isError = false) {
+      hintNotice = { text, isError };
+      if (hintTimer) clearTimeout(hintTimer);
+      hintTimer = setTimeout(() => {
+        hintNotice = null;
+        renderObstacleControls();
+      }, 2800);
+      renderObstacleControls();
+    }
+
+    function clientToSvgPoint(clientX, clientY) {
+      if (!mapSvg) return null;
+      const ctm = mapSvg.getScreenCTM && mapSvg.getScreenCTM();
+      if (ctm) {
+        const pt = mapSvg.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        const transformed = pt.matrixTransform(ctm.inverse());
+        return { x: transformed.x, y: transformed.y };
+      }
+      const rect = mapSvg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      return {
+        x: ((clientX - rect.left) / rect.width) * 1380,
+        y: ((clientY - rect.top) / rect.height) * 540,
+      };
+    }
+
+    function buildObstacleNode(obs) {
+      const g = document.createElementNS(SVG_NS, "g");
+      g.setAttribute("class", "track-obstacle is-active");
+      g.setAttribute("transform", `translate(${obs.x} ${obs.y})`);
+      g.setAttribute("tabindex", "0");
+      g.setAttribute("role", "button");
+      g.setAttribute(
+        "aria-label",
+        `Hapus halangan #${obs.id} di ${obs.track} (${obs.x}, ${obs.y})`,
+      );
+      g.dataset.obsId = String(obs.id);
+
+      const hit = document.createElementNS(SVG_NS, "circle");
+      hit.setAttribute("class", "obs-hit");
+      hit.setAttribute("r", "22");
+
+      const base = document.createElementNS(SVG_NS, "rect");
+      base.setAttribute("class", "obs-base");
+      base.setAttribute("x", "-10");
+      base.setAttribute("y", "-14");
+      base.setAttribute("width", "20");
+      base.setAttribute("height", "28");
+      base.setAttribute("rx", "4");
+
+      const stripe = document.createElementNS(SVG_NS, "path");
+      stripe.setAttribute("class", "obs-stripe");
+      stripe.setAttribute("d", "M-8 -8 8 4M-8 2 6 12");
+
+      const cone = document.createElementNS(SVG_NS, "circle");
+      cone.setAttribute("class", "obs-cone");
+      cone.setAttribute("cx", "0");
+      cone.setAttribute("cy", "-1");
+      cone.setAttribute("r", "4.5");
+
+      g.append(hit, base, stripe, cone);
+      g.addEventListener("click", (e) => {
+        e.stopPropagation();
+        sim.removeObstacle(obs.id);
+        render();
+      });
+      g.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " " || e.key === "Delete" || e.key === "Backspace") {
+          e.preventDefault();
+          e.stopPropagation();
+          sim.removeObstacle(obs.id);
+          render();
+        }
+      });
+      return g;
+    }
+
+    function renderObstaclesSvg() {
+      const obstacles = sim.getObstacles();
+      if (obstaclesLayer) {
+        const sig = obstacles.map((o) => `${o.id}:${o.x},${o.y}`).join("|");
+        if (sig !== lastObsSignature) {
+          lastObsSignature = sig;
+          obstaclesLayer.textContent = "";
+          for (let i = 0; i < obstacles.length; i++) {
+            obstaclesLayer.appendChild(buildObstacleNode(obstacles[i]));
+          }
+        }
+      }
+      if (previewEl) {
+        const show = isPlacingObstacle && previewState && (previewState.valid || previewState.overlapsAgv || previewState.tooClose);
+        previewEl.classList.toggle("is-visible", Boolean(show));
+        previewEl.classList.toggle("is-invalid", Boolean(show && !previewState.valid));
+        previewEl.classList.toggle("is-remove", Boolean(show && previewState.existingObstacle));
+        if (show) {
+          previewEl.setAttribute("transform", `translate(${previewState.x} ${previewState.y})`);
+        }
+      }
+    }
+
+    function renderObstacleControls() {
+      const obstacles = sim.getObstacles();
+      const count = obstacles.length;
+      const obsBtn = $("obstacleToggleBtn");
+      if (obsBtn) {
+        obsBtn.setAttribute("aria-pressed", String(isPlacingObstacle));
+        obsBtn.setAttribute(
+          "aria-label",
+          isPlacingObstacle
+            ? "Selesai mode pasang halangan"
+            : "Aktifkan mode pasang halangan bebas di peta",
+        );
+        $("obstacleLabel").textContent = isPlacingObstacle
+          ? "Selesai Pasang"
+          : "Pasang Halangan";
+      }
+      if (mapSvg) {
+        mapSvg.classList.toggle("is-placing-obstacle", isPlacingObstacle);
+        if (isPlacingObstacle) {
+          mapSvg.setAttribute("tabindex", "0");
+          mapSvg.setAttribute(
+            "aria-label",
+            "Peta mode pasang halangan. Klik jalur rel atau gunakan panah untuk pindah titik, Enter pasang/hapus, Escape keluar.",
+          );
+        } else {
+          mapSvg.removeAttribute("tabindex");
+          mapSvg.setAttribute(
+            "aria-label",
+            "Layout jalur AGV SISCOMA dengan simulasi angkat, letakkan barang, dan anti-tabrakan",
+          );
+        }
+      }
+      if (clearObstaclesBtn && clearObstaclesLabel) {
+        clearObstaclesBtn.disabled = count === 0;
+        clearObstaclesLabel.textContent = `Hapus Semua (${count})`;
+      }
+      if (obstacleHintEl) {
+        if (hintNotice) {
+          obstacleHintEl.textContent = hintNotice.text;
+          obstacleHintEl.dataset.tone = hintNotice.isError ? "error" : "active";
+        } else if (isPlacingObstacle) {
+          obstacleHintEl.textContent = `Mode pasang aktif: klik jalur di peta (${count} terpasang)`;
+          obstacleHintEl.dataset.tone = "active";
+        } else if (count > 0) {
+          obstacleHintEl.textContent = `${count} halangan aktif (klik halangan untuk hapus)`;
+          delete obstacleHintEl.dataset.tone;
+        } else {
+          obstacleHintEl.textContent = "0 halangan terpasang";
+          delete obstacleHintEl.dataset.tone;
+        }
+      }
+    }
+
+    function setPlacingMode(next) {
+      isPlacingObstacle = Boolean(next);
+      if (!isPlacingObstacle) {
+        previewState = null;
+        if (hintTimer) {
+          clearTimeout(hintTimer);
+          hintTimer = 0;
+        }
+        hintNotice = null;
+      }
+      renderObstaclesSvg();
+      renderObstacleControls();
+    }
+
+    function formatRemainingSvgPath(agv, currSample) {
+      if (!agv.plan || agv.plan.segments.length === 0) return "";
+      let d = `M ${currSample.x.toFixed(1)} ${currSample.y.toFixed(1)}`;
+      for (let s = currSample.segIndex; s < agv.plan.segments.length; s++) {
+        const seg = agv.plan.segments[s];
+        d += ` L ${seg.b[0]} ${seg.b[1]}`;
+      }
+      return d;
+    }
+
+    function computeTurnInfo(agv, currSample) {
+      if (
+        !sim.isAgvMoving(agv) ||
+        agv.alignElapsed >= 0 ||
+        !agv.plan ||
+        agv.phase !== "driving"
+      ) {
+        return { turn: 0, speedFactor: 1 };
+      }
+      const ahead = sampleAgv(agv, 36);
+      const diff = ((ahead.angle - currSample.angle + 540) % 360) - 180;
+      if (Math.abs(diff) >= 45) {
+        return { turn: diff > 0 ? 1 : -1, speedFactor: TURN_SLOW_FACTOR };
+      }
+      return { turn: 0, speedFactor: 1 };
+    }
+
+    function addLog(message) {
+      const logs = $("logs");
+      if (!logs) return;
+      const li = document.createElement("li");
+
+      const check = document.createElement("span");
+      check.className = "log-check";
+      check.setAttribute("aria-hidden", "true");
+      check.appendChild(createCheckIcon());
+
+      const time = document.createElement("span");
+      time.className = "log-time";
+      time.textContent = formatTimeOfDay();
+
+      const msg = document.createElement("span");
+      msg.className = "log-msg";
+      msg.textContent = message;
+
+      li.append(check, time, msg);
+      logs.prepend(li);
+      while (logs.children.length > 7) logs.lastElementChild.remove();
     }
 
     function render() {
-      const anyMoving = isAnyActive();
+      const fleet = sim.getFleet();
+      const stats = sim.getStats();
+      const anyMoving = sim.isAnyActive();
       const anyPaused = fleet.some((agv) => agv.paused);
-      const allRunning = isAllRunning();
+      const allRunning = sim.isAllRunning();
+      const estopActive = stats.estopActive;
       let drivingCount = 0;
       let waitingCount = 0;
       const dockingStations = new Set();
@@ -1503,10 +2818,10 @@
         const agv = fleet[i];
         const idx = i + 1;
         const sample = sampleAgv(agv, 0);
-        const mission = getCurrentMission(agv);
+        const mission = sim.getCurrentMission(agv);
         const missionTag = `${agv.missionIndex + 1}/${agv.route.missions.length}`;
         const isHidden = filter !== "all" && filter !== String(idx);
-        const movingUnit = isAgvMoving(agv);
+        const movingUnit = sim.isAgvMoving(agv);
         const isPaused = agv.paused && !estopActive;
         const isCharging = !estopActive && !agv.paused && agv.phase === "charging";
         const isService =
@@ -1785,21 +3100,8 @@
         }
       }
 
-      const obsEl = $("trackObstacle");
-      if (obsEl) obsEl.classList.toggle("is-active", hasObstacle);
-      const obsBtn = $("obstacleToggleBtn");
-      if (obsBtn) {
-        obsBtn.setAttribute("aria-pressed", String(hasObstacle));
-        obsBtn.setAttribute(
-          "aria-label",
-          hasObstacle
-            ? "Hapus halangan uji dari jalur"
-            : "Pasang halangan uji di jalur atas",
-        );
-        $("obstacleLabel").textContent = hasObstacle
-          ? "Hapus Halangan"
-          : "Pasang Halangan";
-      }
+      renderObstaclesSvg();
+      renderObstacleControls();
 
       const estopBtnEl = $("estopBtn");
       if (estopBtnEl) {
@@ -1815,12 +3117,12 @@
 
       $("runningCount").textContent = String(drivingCount);
       $("waitingCount").textContent = String(waitingCount);
-      $("alarmCount").textContent = String(alarmCount);
-      $("tripCount").textContent = String(totalTrips);
+      $("alarmCount").textContent = String(stats.alarmCount);
+      $("tripCount").textContent = String(stats.totalTrips);
       $("avgCycle").textContent =
-        totalTrips > 0 ? `${Math.round(cycleSumSec / totalTrips)} dtk` : "--";
-      $("savedDistCount").textContent = `${Math.round(savedMeters)} m`;
-      $("rerouteCount").textContent = String(rerouteCount);
+        stats.totalTrips > 0 ? `${Math.round(stats.cycleSumSec / stats.totalTrips)} dtk` : "--";
+      $("savedDistCount").textContent = `${Math.round(stats.savedMeters)} m`;
+      $("rerouteCount").textContent = String(stats.rerouteCount);
 
       const systemState = $("systemState");
       if (estopActive) {
@@ -1837,13 +3139,13 @@
         systemState.dataset.state = "standby";
       }
 
-      $("clock").textContent = formatClock(elapsed);
+      $("clock").textContent = formatClock(stats.elapsed);
       $("startBtn").disabled = estopActive || allRunning;
       $("pauseBtn").disabled = estopActive || !anyMoving;
     }
 
     function syncLoop() {
-      if (isAnyActive()) {
+      if (sim.isAnyActive()) {
         if (!raf) {
           last = 0;
           raf = requestAnimationFrame(frame);
@@ -1856,156 +3158,28 @@
     }
 
     function toggleAgv(index) {
-      if (estopActive) return;
-      const agv = fleet[index];
-      if (!agv || agv.phase === "service") return;
-      const route = agv.route;
-      agv.yieldLoggedFor = null;
-      agv.blockedBy = null;
-      agv.waitElapsed = 0;
-
-      if (agv.paused) {
-        agv.paused = false;
-        agv.alignElapsed = -1;
-        agv.returning = false;
-        if (agv.phase === "charging") agv.phase = "driving";
-        agv.autoCharging = false;
-        agv.enabled = true;
-        planCurrentTarget(agv, { recordSavings: true });
-        addLog(`${route.name} melanjutkan operasi`);
-      } else if (agv.enabled) {
-        agv.enabled = false;
-        agv.returning = true;
-        agv.autoCharging = false;
-        agv.serviceRequested = false;
-        agv.serviceReturnBay = false;
-        agv.serviceSlot = null;
-        agv.sidestepFor = null;
-        agv.sidestepTarget = null;
-        agv.phase = "driving";
-        agv.dwellElapsed = 0;
-        agv.activeStationId = null;
-        planCurrentTarget(agv, { recordSavings: true });
-        addLog(`${route.name} dihentikan, menuju bay parkir`);
-      } else if (agv.returning || agv.phase === "charging") {
-        agv.alignElapsed = -1;
-        agv.returning = false;
-        agv.autoCharging = false;
-        agv.enabled = true;
-        if (agv.phase === "waiting" || agv.phase === "charging") {
-          agv.phase = "driving";
-        }
-        planCurrentTarget(agv, { recordSavings: true });
-        addLog(`${route.name} melanjutkan operasi`);
-      } else {
-        agv.enabled = true;
-        agv.returning = false;
-        agv.autoCharging = false;
-        agv.serviceReturnBay = false;
-        agv.paused = false;
-        agv.alignElapsed = -1;
-        agv.phase = "driving";
-        if (agv.battery < CHARGE_TARGET && agv.battery <= LOW_BATT_THRESHOLD) {
-          agv.battery = 50;
-        }
-        planCurrentTarget(agv, { recordSavings: true });
-        addLog(`${route.name} dijalankan manual`);
-      }
-
+      sim.toggleAgv(index);
       syncLoop();
       render();
     }
 
     function requestMaintenance(index) {
-      if (estopActive) return;
-      const agv = fleet[index];
-      if (!agv) return;
-      const route = agv.route;
-      agv.waitElapsed = 0;
-
-      if (agv.phase === "service") {
-        agv.phase = "driving";
-        agv.dwellElapsed = 0;
-        agv.activeStationId = null;
-        agv.blockedBy = null;
-        agv.yieldLoggedFor = null;
-        agv.velocityScale = 0;
-        agv.serviceRequested = false;
-        agv.battery = 100;
-        agv.paused = false;
-        const returnBay = agv.serviceReturnBay;
-        agv.serviceReturnBay = false;
-        addLog(`${route.name} selesai servis di Maintenance (Baterai 100%)`);
-        if (returnBay) {
-          agv.returning = true;
-          agv.enabled = false;
-        } else {
-          agv.returning = false;
-          agv.enabled = true;
-        }
-        planCurrentTarget(agv, { recordSavings: true });
-      } else if (agv.serviceRequested) {
-        agv.serviceRequested = false;
-        agv.serviceSlot = null;
-        const shouldReturnBay = agv.serviceReturnBay;
-        agv.serviceReturnBay = false;
-        if (shouldReturnBay) {
-          agv.returning = true;
-          agv.enabled = false;
-          planCurrentTarget(agv, { recordSavings: false });
-        } else {
-          agv.returning = false;
-          agv.enabled = true;
-          planCurrentTarget(agv, { recordSavings: true });
-        }
-        addLog(`Jadwal servis ${route.name} dibatalkan`);
-      } else {
-        const wasIdleOrReturning =
-          (!agv.enabled && !agv.paused) || agv.returning || agv.phase === "charging";
-        agv.serviceReturnBay = wasIdleOrReturning;
-        agv.serviceRequested = true;
-        agv.sidestepFor = null;
-        agv.sidestepTarget = null;
-        agv.paused = false;
-        agv.autoCharging = false;
-        agv.returning = false;
-        agv.alignElapsed = -1;
-        agv.enabled = true;
-        if (agv.phase === "loading") {
-          agv.phase = "driving";
-          agv.cargo = false;
-          agv.dwellElapsed = 0;
-          agv.activeStationId = null;
-        } else if (agv.phase === "charging" || agv.phase === "waiting") {
-          agv.phase = "driving";
-          agv.blockedBy = null;
-        }
-        if (agv.phase !== "unloading") {
-          planCurrentTarget(agv, { recordSavings: true });
-        }
-        addLog(
-          agv.cargo
-            ? `${route.name} selesaikan antar, lalu menuju Maintenance`
-            : `${route.name} dijadwalkan servis tercepat ke Maintenance`,
-        );
-      }
-
+      sim.requestMaintenance(index);
       syncLoop();
       render();
     }
 
     function frame(ts) {
-      if (!isAnyActive()) {
+      if (!sim.isAnyActive()) {
         raf = 0;
         return;
       }
       if (!last) last = ts;
       const dt = Math.min((ts - last) / 1000, 0.1);
       last = ts;
-      elapsed += dt;
-      stepSimulation(dt);
+      sim.step(dt);
       render();
-      if (isAnyActive()) {
+      if (sim.isAnyActive()) {
         raf = requestAnimationFrame(frame);
       } else {
         raf = 0;
@@ -2013,40 +3187,13 @@
     }
 
     $("startBtn").addEventListener("click", () => {
-      if (estopActive || isAllRunning()) return;
-      for (let i = 0; i < fleet.length; i++) {
-        const agv = fleet[i];
-        const needsPlan = !agv.plan || agv.returning || agv.phase === "charging";
-        agv.paused = false;
-        agv.yieldLoggedFor = null;
-        agv.blockedBy = null;
-        agv.waitElapsed = 0;
-        agv.alignElapsed = -1;
-        agv.returning = false;
-        agv.autoCharging = false;
-        agv.serviceReturnBay = false;
-        if (agv.phase === "charging") agv.phase = "driving";
-        agv.enabled = true;
-        if (needsPlan) planCurrentTarget(agv, { recordSavings: true });
-      }
-      addLog("Semua AGV mulai bergerak");
+      if (!sim.startAll()) return;
       syncLoop();
       render();
     });
 
     $("pauseBtn").addEventListener("click", () => {
-      if (estopActive || !isAnyActive()) return;
-      for (let i = 0; i < fleet.length; i++) {
-        const agv = fleet[i];
-        if (agv.enabled || agv.returning || agv.phase === "charging") {
-          agv.paused = true;
-          if (agv.phase === "waiting") {
-            agv.phase = "driving";
-            agv.blockedBy = null;
-          }
-        }
-      }
-      addLog("Simulasi dijeda");
+      if (!sim.pauseAll()) return;
       syncLoop();
       render();
     });
@@ -2054,21 +3201,20 @@
     $("resetBtn").addEventListener("click", () => {
       cancelAnimationFrame(raf);
       raf = 0;
-      elapsed = 0;
       last = 0;
-      hasObstacle = false;
-      estopActive = false;
-      alarmCount = 0;
-      totalTrips = 0;
-      cycleSumSec = 0;
-      savedMeters = 0;
-      rerouteCount = 0;
-      fleet = createInitialFleet(AGV_ROUTES);
-      addLog("Simulasi di-reset ke posisi parkir awal");
+      if (hintTimer) {
+        clearTimeout(hintTimer);
+        hintTimer = 0;
+      }
+      isPlacingObstacle = false;
+      previewState = null;
+      hintNotice = null;
+      sim.reset();
       render();
     });
 
-    for (let i = 0; i < fleet.length; i++) {
+    const fleetLen = sim.getFleet().length;
+    for (let i = 0; i < fleetLen; i++) {
       const idx = i + 1;
       const toggleBtnEl = $("toggleAgv" + idx);
       if (toggleBtnEl) {
@@ -2080,8 +3226,24 @@
       }
       const vehicleEl = $("agv" + idx);
       if (vehicleEl) {
-        vehicleEl.addEventListener("click", () => toggleAgv(i));
+        vehicleEl.addEventListener("click", (e) => {
+          if (isPlacingObstacle) {
+            e.stopPropagation();
+            const pt = clientToSvgPoint(e.clientX, e.clientY);
+            if (pt) {
+              const res = sim.toggleObstacleAt(pt.x, pt.y);
+              if (res.action === "rejected" && res.reason) {
+                addLog(res.reason);
+                showHintNotice(res.reason, true);
+              }
+              render();
+            }
+            return;
+          }
+          toggleAgv(i);
+        });
         vehicleEl.addEventListener("keydown", (e) => {
+          if (isPlacingObstacle) return;
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             toggleAgv(i);
@@ -2093,38 +3255,117 @@
     const obstacleBtnEl = $("obstacleToggleBtn");
     if (obstacleBtnEl) {
       obstacleBtnEl.addEventListener("click", () => {
-        hasObstacle = !hasObstacle;
-        replanAffectedForObstacle();
-        addLog(
-          hasObstacle
-            ? "Halangan uji dipasang di Top Track (796, 56)"
-            : "Halangan uji dibersihkan dari jalur",
-        );
+        setPlacingMode(!isPlacingObstacle);
+        if (isPlacingObstacle && mapSvg) {
+          addLog("Mode Pasang Halangan aktif: klik jalur mana saja pada peta");
+        }
+      });
+    }
+
+    if (clearObstaclesBtn) {
+      clearObstaclesBtn.addEventListener("click", () => {
+        sim.clearObstacles();
+        previewState = null;
         render();
       });
     }
 
+    if (mapSvg) {
+      mapSvg.addEventListener("pointermove", (e) => {
+        if (!isPlacingObstacle || e.pointerType === "touch") return;
+        const pt = clientToSvgPoint(e.clientX, e.clientY);
+        if (!pt) return;
+        previewState = sim.snapPoint(pt.x, pt.y);
+        renderObstaclesSvg();
+      });
+
+      mapSvg.addEventListener("pointerleave", () => {
+        if (!isPlacingObstacle) return;
+        previewState = null;
+        renderObstaclesSvg();
+      });
+
+      mapSvg.addEventListener("click", (e) => {
+        if (!isPlacingObstacle) return;
+        const pt = clientToSvgPoint(e.clientX, e.clientY);
+        if (!pt) return;
+        const res = sim.toggleObstacleAt(pt.x, pt.y);
+        if (res.action === "rejected" && res.reason) {
+          addLog(res.reason);
+          showHintNotice(res.reason, true);
+        } else {
+          previewState = sim.snapPoint(pt.x, pt.y);
+        }
+        render();
+      });
+
+      mapSvg.addEventListener("keydown", (e) => {
+        if (!isPlacingObstacle) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setPlacingMode(false);
+          if (obstacleBtnEl) obstacleBtnEl.focus();
+          return;
+        }
+        if (
+          e.key === "ArrowRight" ||
+          e.key === "ArrowDown" ||
+          e.key === "ArrowLeft" ||
+          e.key === "ArrowUp"
+        ) {
+          e.preventDefault();
+          const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
+          kbdEdgeIdx = (kbdEdgeIdx + step + PLACEABLE_EDGES.length) % PLACEABLE_EDGES.length;
+          const edge = PLACEABLE_EDGES[kbdEdgeIdx];
+          const midX = (edge.ax + edge.bx) / 2;
+          const midY = (edge.ay + edge.by) / 2;
+          previewState = sim.snapPoint(midX, midY);
+          renderObstaclesSvg();
+          if (previewState && previewState.track) {
+            showHintNotice(
+              `${edge.track} (${Math.round(midX)}, ${Math.round(midY)}) - Enter untuk pasang/hapus`,
+              false,
+            );
+          }
+          return;
+        }
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          const edge = PLACEABLE_EDGES[kbdEdgeIdx];
+          const pt = previewState && previewState.x !== undefined
+            ? previewState
+            : { x: (edge.ax + edge.bx) / 2, y: (edge.ay + edge.by) / 2 };
+          const res = sim.toggleObstacleAt(pt.x, pt.y);
+          if (res.action === "rejected" && res.reason) {
+            addLog(res.reason);
+            showHintNotice(res.reason, true);
+          }
+          previewState = sim.snapPoint(pt.x, pt.y);
+          render();
+        }
+      });
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && isPlacingObstacle) {
+        setPlacingMode(false);
+        if (obstacleBtnEl) obstacleBtnEl.focus();
+      }
+    });
+
     const estopBtnEl = $("estopBtn");
     if (estopBtnEl) {
       estopBtnEl.addEventListener("click", () => {
-        estopActive = !estopActive;
-        if (estopActive) {
-          alarmCount++;
-          addLog("E-STOP DARURAT AKTIF: Seluruh armada dihentikan");
-        } else {
-          addLog("E-STOP dilepas, simulasi siap dilanjutkan");
-        }
+        sim.toggleEstop();
         syncLoop();
         render();
       });
     }
 
     $("speed").addEventListener("input", (e) => {
-      speed = Number(e.target.value);
-      $("speedValue").textContent = `${speed}%`;
-      for (let i = 0; i < fleet.length; i++) {
-        fleet[i].dwellDuration = getDwellDuration();
-      }
+      const val = Number(e.target.value);
+      $("speedValue").textContent = `${val}%`;
+      sim.setSpeed(val);
     });
 
     const filterBtns = document.querySelectorAll("[data-filter]");
@@ -2143,9 +3384,30 @@
     render();
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initApp);
-  } else {
-    initApp();
+  if (hasDOM) {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initApp);
+    } else {
+      initApp();
+    }
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+      GRAPH_NODES,
+      TRACK_GRAPH,
+      PLACEABLE_EDGES,
+      AGV_ROUTES,
+      buildTrackGraph,
+      buildDynamicCorridors,
+      runDijkstra,
+      findShortestPath,
+      snapPointToTrack,
+      createInitialFleet,
+      createSimulationEngine,
+      sampleAgv,
+      shouldYield,
+      findBlockingVehicle,
+    };
   }
 })();

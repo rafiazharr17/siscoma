@@ -688,8 +688,10 @@
                   <path class="route-path route-path--3" id="routePath3" d="" />
                 </g>
 
-                <!-- K3 Demo Obstacle on Top Track -->
-                <g id="trackObstacle" class="track-obstacle" transform="translate(796 56)" aria-hidden="true">
+                <!-- Dynamic multi-obstacle cones and snapped placement preview -->
+                <g id="trackObstacles" class="track-obstacles"></g>
+                <g id="obstaclePreview" class="obstacle-preview" aria-hidden="true">
+                  <circle class="obs-preview-ring" r="20" />
                   <rect class="obs-base" x="-10" y="-14" width="20" height="28" rx="4" />
                   <path class="obs-stripe" d="M-8 -8 8 4M-8 2 6 12" />
                   <circle class="obs-cone" cx="0" cy="-1" r="4.5" />
@@ -1108,6 +1110,37 @@
                     />
                   </svg>
                   <span>AGV</span>
+                </div>
+                <div class="legend-row">
+                  <svg
+                    class="legend-badge-svg"
+                    viewBox="0 0 36 18"
+                    aria-hidden="true"
+                  >
+                    <rect x="11" y="1" width="14" height="16" rx="3" fill="#fbbf24" stroke="#0f172a" stroke-width="1.4" />
+                    <path d="M12 5 24 12M12 10 21 16" stroke="#0f172a" stroke-width="1.8" />
+                    <circle cx="18" cy="8.5" r="3" fill="#dc2626" stroke="#ffffff" stroke-width="1" />
+                  </svg>
+                  <span>Halangan</span>
+                </div>
+                <div class="legend-row">
+                  <svg
+                    class="legend-badge-svg"
+                    viewBox="0 0 36 18"
+                    aria-hidden="true"
+                  >
+                    <line
+                      x1="3"
+                      y1="9"
+                      x2="33"
+                      y2="9"
+                      stroke="#fbbf24"
+                      stroke-width="2.8"
+                      stroke-linecap="round"
+                      stroke-dasharray="6 4"
+                    />
+                  </svg>
+                  <span>Rute Alih</span>
                 </div>
               </div>
 
@@ -1814,7 +1847,7 @@
                 class="demo-btn demo-btn--obstacle"
                 id="obstacleToggleBtn"
                 aria-pressed="false"
-                aria-label="Pasang halangan uji di jalur atas"
+                aria-label="Aktifkan mode pasang halangan bebas di peta"
               >
                 <svg class="demo-btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                   <path d="M8 2 2.5 13h11L8 2Zm-.7 4.2h1.4v3.4H7.3V6.2Zm0 4.4h1.4v1.4H7.3v-1.4Z" />
@@ -1832,6 +1865,20 @@
                   <polygon points="5.2 2 10.8 2 14 5.2 14 10.8 10.8 14 5.2 14 2 10.8 2 5.2" />
                 </svg>
                 <span id="estopLabel">E-Stop</span>
+              </button>
+            </div>
+            <div class="obstacle-bar">
+              <span class="obstacle-hint" id="obstacleHint" aria-live="polite">
+                0 halangan terpasang
+              </span>
+              <button
+                type="button"
+                class="demo-btn demo-btn--clear"
+                id="clearObstaclesBtn"
+                aria-label="Hapus semua halangan dari jalur"
+                disabled
+              >
+                <span id="clearObstaclesLabel">Hapus Semua (0)</span>
               </button>
             </div>
             <div class="speedline">
